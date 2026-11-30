@@ -18,7 +18,8 @@
  const BASE_KEYS=[
   SAVE_KEY,'blackout-best','blackout-mode','blackout-style','blackout-map',
   'blackout-story-chapter','blackout-story-progress',STORY_CHECKPOINT_KEY,
-  'blackout-muted','blackout-sens','blackout-fov','blackout-fx','blackout-vol'
+  'blackout-muted','blackout-sens','blackout-fov','blackout-fx','blackout-vol',
+  'blackout-music-vol'
  ];
  const BACKUP_TOP_LEVEL_KEYS=new Set(['format','version','exportedAt','data']);
 
@@ -127,6 +128,7 @@
   if(key==='blackout-sens') return validateRange(value,.5,2,'鼠标灵敏度');
   if(key==='blackout-fov') return validateRange(value,.85,1.15,'视野');
   if(key==='blackout-vol') return validateRange(value,0,1,'音量');
+  if(key==='blackout-music-vol') return validateRange(value,0,1,'背景音乐音量');
   return {error:'不允许的存档键：'+key};
  }
 

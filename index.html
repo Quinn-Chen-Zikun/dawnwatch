@@ -8,7 +8,7 @@
 <title>破晓守望 · 北岭封锁区</title>
 <meta name="description" content="破晓守望：枪战与剧情双模式。剧情模式跟随三人小队穿越货运港、地铁站、地下隧道、医院与监狱五个战区，击倒感染者与首领。">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="css/game.css?v=20261130c">
+<link rel="stylesheet" href="css/game.css?v=20261201a">
 </head>
 <body>
 <canvas id="world" aria-label="第一人称战场"></canvas><div id="shade"></div><div id="effects"></div><div id="scope" aria-hidden="true"></div><div id="storageNotice" role="status" aria-live="assertive" hidden></div>
@@ -104,7 +104,7 @@
         <p class="sceneEyebrow mono">当前战区 / ACTIVE SECTOR</p>
         <div class="mapTag"><small class="mono" id="sectorTag">SECTOR 07 / 75 × 75</small><b id="sectorName">雨夜货运港</b></div>
         <p class="sceneTagline" id="sceneTagline">雨夜 · 集装箱码头</p>
-        <div class="sceneFoot"><span>实时渲染 / REAL-TIME</span><span class="buildTag">V3.6 · 11-30</span></div>
+        <div class="sceneFoot"><span>实时渲染 / REAL-TIME</span><span class="buildTag">V3.7 · 12-01</span></div>
       </div>
     </aside>
   </div>
@@ -158,6 +158,7 @@
  <div class="settingRow"><label for="sens">鼠标灵敏度</label><output id="sensVal">1.00</output><input id="sens" type="range" min="0.5" max="2" step="0.05" value="1"></div>
  <div class="settingRow"><label for="fov">视野</label><output id="fovVal">1.00×</output><input id="fov" type="range" min="0.85" max="1.15" step="0.01" value="1"></div>
  <div class="settingRow"><label for="vol">音量</label><output id="volVal">80%</output><input id="vol" type="range" min="0" max="1" step="0.05" value="0.8"></div>
+ <div class="settingRow"><label for="musicVol">背景音乐</label><output id="musicVolVal">30%</output><input id="musicVol" type="range" min="0" max="1" step="0.05" value="0.3"></div>
  <div class="settingRow"><label for="fxToggle">动态特效</label><output id="fxVal">开</output><input id="fxToggle" type="checkbox" checked></div>
  <p class="armoryHint">设置会保存在浏览器中。降低视野或关闭动态特效可提升低配设备的帧率。</p>
 </dialog>
@@ -230,12 +231,13 @@
  </section>
 </dialog>
 <script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/"}}</script>
-<script src="js/core.js?v=20261130c"></script>
-<script src="js/data.js?v=20261130c"></script>
-<script src="js/profiles.js?v=20261130c"></script>
-<script src="js/game.js?v=20261130c"></script>
-<script src="js/render.js?v=20261130c"></script>
-<script src="js/main.js?v=20261130c"></script>
-<script type="module" src="js/character-models.js?v=20261130c"></script>
-<script type="module" src="js/cloud-ui.js?v=20261130c"></script>
+<script src="js/core.js?v=20261201a"></script>
+<script src="js/data.js?v=20261201a"></script>
+<script src="js/profiles.js?v=20261201a"></script>
+<script src="js/audio.js?v=20261201a"></script>
+<script src="js/game.js?v=20261201a"></script>
+<script src="js/render.js?v=20261201a"></script>
+<script src="js/main.js?v=20261201a"></script>
+<script type="module" src="js/character-models.js?v=20261201a"></script>
+<script type="module" src="js/cloud-ui.js?v=20261201a"></script>
 </body></html>

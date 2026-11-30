@@ -11,11 +11,17 @@ let grenadeCount=2, grenadeCooldown=0, grenadeLive=[], explosions=[], blast=0, a
 let meleeCooldown=0, meleeFlash=0, heartbeatClock=0;
 let runShots=0, runHits=0, runHeadshots=0, runGrenadeKills=0, runMeleeKills=0, runEliteKills=0, runBossKills=0, runDamage=0;
 const specialGate={spitter:0,screamer:0};
+/* 0 是合法音量：不能用 `Number(...)||默认值`，否则保存为 0 后刷新会被读回默认。 */
+function readUnitSetting(key,fallback) {
+ const value=Number(read(key,String(fallback)));
+ return Number.isFinite(value)?Math.min(1,Math.max(0,value)):fallback;
+}
 let muted=read('blackout-muted','0')==='1';
 let sensitivity=Math.min(2,Math.max(.5,Number(read('blackout-sens','1'))||1));
 let fovScale=Math.min(1.15,Math.max(.85,Number(read('blackout-fov','1'))||1));
 let effectsOn=read('blackout-fx','1')!=='0';
-let masterVolume=Math.min(1,Math.max(0,Number(read('blackout-vol','.8'))||.8));
+let masterVolume=readUnitSetting('blackout-vol',.8);
+let musicVolume=readUnitSetting('blackout-music-vol',.3);
 let gameMode=read('blackout-mode','standard')==='endless'?'endless':'standard';
 /* Jump uses a real vertical offset above floorAt(); the eye follows that
    offset every frame while a separate smoothed base keeps stairs gentle. */
@@ -522,6 +528,7 @@ function setMode(next) {
   if(document.pointerLockElement===W) {pressed=false;document.exitPointerLock();}
  }
  if(mode==='menu') syncMenu();
+ syncMusicForMode();
 }
 function storyStartLabel(index) {
  const chapter=STORY_CHAPTERS[index];
@@ -744,7 +751,7 @@ function lockAim() {
 }
 function start() {
  if(playStyle==='story'){startStory(storyChapter);return;}
- reset();activateAudio();startAmbience();setMode('play');nextWave();lockAim();
+ reset();setMode('play');activateAudio();startAmbience();nextWave();lockAim();
 }
 
 function say(who,line,time=4.2) {
@@ -964,7 +971,7 @@ function startStory(index,options) {
   barkClock:0,ended:false};
  wave=storyChapter*2+1;
  spawnSquad();
- activateAudio();startAmbience();setMode('play');lockAim();
+ setMode('play');activateAudio();startAmbience();lockAim();
  save('blackout-story-chapter',storyChapter);
  if(resume) setNotice('检查点恢复 · 阶段 '+(startAct+1)+' / '+chapter.acts.length,2.8);
  else if(checkpoint) setNotice('安全检查点不可用 · 从本章开头开始',3);
@@ -2161,10 +2168,25 @@ function activateAudio() {
    const data=noise.getChannelData(0);
    for(let i=0;i<data.length;i++) data[i]=(Math.random()*2-1)*(1-i/data.length);
   }
-  if(!audioMaster) {audioMaster=audio.createGain();audioMaster.gain.value=masterVolume;audioMaster.connect(audio.destination);}
-  audioMaster.gain.value=masterVolume;
+  if(!audioMaster) {audioMaster=audio.createGain();audioMaster.gain.value=muted?0:masterVolume;audioMaster.connect(audio.destination);}
+  audioMaster.gain.value=muted?0:masterVolume;
+  if(window.DawnAudio) {
+   DawnAudio.setMuted(muted);
+   DawnAudio.setMusicVolume(musicVolume);
+   DawnAudio.attach(audio,audioMaster);
+  }
   audio.resume().catch(()=>{});
  } catch {}
+}
+/* 音乐跟随界面状态：主菜单/战斗切换曲目，暂停与战术地图只压低，
+   结束或回菜单淡出。重复调用不会重新起音。 */
+function syncMusicForMode() {
+ const layer=window.DawnAudio;
+ if(!layer) return;
+ if(mode==='menu') {layer.setDuck(false);layer.playMusic('menu');}
+ else if(mode==='play') {layer.setDuck(false);layer.playMusic('field');}
+ else if(mode==='pause'||mode==='map') {layer.setDuck(true);}
+ else {layer.setDuck(false);layer.playMusic(null);}
 }
 function ambientNoise() {
  if(ambientBuffer) return ambientBuffer;
@@ -2299,14 +2321,10 @@ function enemyFootstep(z,distance,beat) {
  footstep(volume,pan,!clear,rate,beat);
 }
 function shotSound(kind) {
- if(!audio||muted||!noise) return;
- const source=audio.createBufferSource(),filter=audio.createBiquadFilter(),gain=audio.createGain(),now=audio.currentTime;
- const shotgun=kind==='shotgun',smg=kind==='smg',dmr=kind==='dmr';
- source.buffer=noise;filter.type='lowpass';filter.frequency.value=shotgun?1700:smg?3400:dmr?2200:kind==='rifle'?2600:3900;
- gain.gain.setValueAtTime(shotgun?.44:smg?.24:dmr?.38:.32,now);
- gain.gain.exponentialRampToValueAtTime(.006,now+(shotgun?.22:.16));
- source.connect(filter).connect(gain).connect(audioMaster);source.start();
- tone(shotgun?68:dmr?92:smg?165:kind==='rifle'?115:170,shotgun?.2:smg?.09:.13,'triangle',shotgun?.32:.24,36);
+ /* 开火反馈改由 js/audio.js 播放本地原创非武器拟音；不根据真实枪种
+    模拟声学特征。样本可由 audio.js 随机轮换并做轻微音量变化。 */
+ if(muted||!audio) return;
+ if(window.DawnAudio) DawnAudio.fire(kind);
 }
 function turnZombie(z,x,y,dt) {
  const target=Math.atan2(y-z.y,x-z.x);
@@ -3039,7 +3057,9 @@ function toggleMute() {
  muted=!muted;save('blackout-muted',muted?'1':'0');
  $('mute').textContent='声音 '+(muted?'关':'开');
  $('mute').setAttribute('aria-pressed',String(!muted));
- if(!muted) {activateAudio();if(mode==='play') startAmbience();}
+ if(audioMaster) audioMaster.gain.value=muted?0:masterVolume;
+ if(window.DawnAudio) DawnAudio.setMuted(muted);
+ if(!muted) {activateAudio();if(mode==='play') startAmbience();syncMusicForMode();}
  else stopAmbience();
 }
 wideStoryMenu.addEventListener('change',syncStoryDock);
@@ -3063,18 +3083,41 @@ function applySettings() {
  $('sens').value=sensitivity;$('sensVal').textContent=sensitivity.toFixed(2);
  $('fov').value=fovScale;$('fovVal').textContent=fovScale.toFixed(2)+'×';
  $('vol').value=masterVolume;$('volVal').textContent=Math.round(masterVolume*100)+'%';
+ $('musicVol').value=musicVolume;$('musicVolVal').textContent=Math.round(musicVolume*100)+'%';
  $('fxToggle').checked=effectsOn;$('fxVal').textContent=effectsOn?'开':'关';
 }
 $('openSettings').onclick=()=>{applySettings();$('settings').showModal();};
 $('closeSettings').onclick=()=>$('settings').close();
 $('sens').oninput=event=>{sensitivity=Number(event.target.value)||1;save('blackout-sens',sensitivity);applySettings();};
 $('fov').oninput=event=>{fovScale=Number(event.target.value)||1;save('blackout-fov',fovScale);applySettings();resize();};
-$('vol').oninput=event=>{masterVolume=Number(event.target.value);save('blackout-vol',masterVolume);if(audioMaster)audioMaster.gain.value=masterVolume;applySettings();};
+$('vol').oninput=event=>{
+ const value=Number(event.target.value);
+ if(Number.isFinite(value)) masterVolume=clamp(value,0,1);
+ save('blackout-vol',masterVolume);
+ if(audioMaster) audioMaster.gain.value=muted?0:masterVolume;
+ applySettings();
+};
+$('musicVol').oninput=event=>{
+ const value=Number(event.target.value);
+ if(Number.isFinite(value)) musicVolume=clamp(value,0,1);
+ save('blackout-music-vol',musicVolume);
+ if(window.DawnAudio) DawnAudio.setMusicVolume(musicVolume);
+ applySettings();
+};
 $('fxToggle').onchange=event=>{effectsOn=event.target.checked;save('blackout-fx',effectsOn?'1':'0');applySettings();};
 applySettings();
 $('mute').onclick=toggleMute;
 $('mute').textContent='声音 '+(muted?'关':'开');
 $('mute').setAttribute('aria-pressed',String(!muted));
+/* 浏览器要求第一次用户手势后才能播放。点击或按键时创建/恢复 AudioContext，
+   主菜单即可开始 menu 音乐；已运行时只同步曲目，不重复起音。 */
+function unlockAudioFromGesture() {
+ if(muted) return;
+ if(!audio||audio.state!=='running') activateAudio();
+ syncMusicForMode();
+}
+window.addEventListener('pointerdown',unlockAudioFromGesture,{passive:true});
+window.addEventListener('keydown',unlockAudioFromGesture);
 $('home').onclick=()=>{modalActionFn=null;setMode('menu');$('start').focus();};
 $('modalAction').onclick=()=>{
  if(mode==='pause') {activateAudio();setMode('play');lockAim();}
