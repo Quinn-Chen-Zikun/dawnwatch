@@ -11,15 +11,23 @@ const RAW_STYLES={
  qin:{model:'qin',cloth:'#4b4d3a',pants:'#2d2f2a',skin:'#c3a688',hair:'#1c1a17',accent:'#c98d3d'},
  lin:{model:'lin',cloth:'#a8ada8',pants:'#4b5152',skin:'#c9b09a',hair:'#1b1713',accent:'#b34a3b'},
  qi:{model:'qi',cloth:'#3a5b70',pants:'#2d3640',skin:'#c0a58a',hair:'#191a1d',accent:'#a7d4da'},
- walker:{model:'walker',cloth:'#65644c',pants:'#3b3c33',skin:'#939b83',hair:'#2a2620',accent:'#8d7b46'},
- runner:{model:'runner',cloth:'#874838',pants:'#40372f',skin:'#9f9c8c',hair:'#2c211b',accent:'#c46a4b'},
- brute:{model:'brute',cloth:'#4c4e63',pants:'#30313a',skin:'#a3a68f',hair:'#201e1b',accent:'#707889'},
- shield:{model:'brute',cloth:'#3e4c5d',pants:'#30363d',skin:'#b7b39a',hair:'#211f1c',accent:'#7f97a8'},
- spitter:{model:'walker',cloth:'#766d3e',pants:'#3e3d2d',skin:'#c0c394',hair:'#2a2820',accent:'#a8b45f'},
- screamer:{model:'runner',cloth:'#7c4345',pants:'#3b3030',skin:'#c4ab97',hair:'#251d1c',accent:'#b15b5d'},
- bomber:{model:'walker',cloth:'#634131',pants:'#382e27',skin:'#c2a885',hair:'#28201a',accent:'#b07a3f'},
- boss:{model:'brute',cloth:'#5c3130',pants:'#312b2a',skin:'#b6a58c',hair:'#1d1917',accent:'#8d5142'}
+ /* Infected palettes are deliberately cold, desaturated and uneven. They are
+    only the base tint; the shared infected shader adds mottling and worn cloth
+    without painting over the eye/brow/lash alpha layers. */
+ walker:{model:'walker',cloth:'#5a5c50',pants:'#34362f',skin:'#89978e',hair:'#272420',accent:'#7e734d'},
+ runner:{model:'runner',cloth:'#704740',pants:'#393531',skin:'#909d95',hair:'#29241f',accent:'#a3634d'},
+ brute:{model:'brute',cloth:'#494c57',pants:'#2e3138',skin:'#919d92',hair:'#211f1c',accent:'#68737f'},
+ shield:{model:'brute',cloth:'#3d4a59',pants:'#2d343c',skin:'#9aa69c',hair:'#211f1c',accent:'#7f97a8'},
+ spitter:{model:'walker',cloth:'#676240',pants:'#38372b',skin:'#9aa68b',hair:'#292721',accent:'#a8b45f'},
+ screamer:{model:'runner',cloth:'#73484a',pants:'#373130',skin:'#9e9993',hair:'#261f1d',accent:'#b15b5d'},
+ bomber:{model:'walker',cloth:'#5b4235',pants:'#332d28',skin:'#9e9788',hair:'#28201a',accent:'#b07a3f'},
+ boss:{model:'brute',cloth:'#543736',pants:'#2e2a2a',skin:'#98968b',hair:'#1d1917',accent:'#8d5142'}
 };
+const FRIENDLY_IDS=['qin','lin','qi'];
+/* Purely visual x/z silhouette. It never feeds collision, damage or speed, and
+   allies always use 1.0 so their authored look is unchanged. */
+const INFECTED_WIDTH={walker:.98,runner:.94,brute:1.06,shield:1.04,spitter:.98,screamer:.95,bomber:1.01,boss:1.08};
+const POSE_BONE_KEYS={spine:1,spine1:1,spine2:1,neck:1,head:1,leftshoulder:1,rightshoulder:1,leftarm:1,rightarm:1};
 const STYLES={};
 for(const id in RAW_STYLES){const s=RAW_STYLES[id];STYLES[id]={...s,key:id,colors:{cloth:new THREE.Color(s.cloth),pants:new THREE.Color(s.pants),skin:new THREE.Color(s.skin),hair:new THREE.Color(s.hair),accent:new THREE.Color(s.accent),neutral:new THREE.Color('#96938a')}};}
 const CLIP_GROUPS={idle:['idle','stand','breath'],walk:['walk','walking'],shuffle:['slouch walk','walk_slouch','walkslouch'],run:['run','running','sprint','jog'],hit:['hit','hurt','damage','flinch','impact'],death:['death','dead','die','dying','lie_down','liedown','fall','lying'],down:['down','downed','kneel','crouch']};
@@ -48,7 +56,7 @@ function materialKind(name){
  if(/cap|hat|helmet|hood/.test(n))return 'cap';
  if(/boot|shoe|foot/.test(n))return 'boot';
  if(/pant|trouser|jean|short|skirt|leg/.test(n))return 'pants';
- if(/shirt|cloth|jacket|coat|top|tunic|uniform|vest|sleeve|sweater|overcoat|scrub|tatter|fatigue|dress/.test(n))return 'cloth';
+ if(/shirt|cloth|jacket|coat|top|tunic|uniform|vest|sleeve|sweater|overcoat|scrub|tatter|fatigue|dress|wrap/.test(n))return 'cloth';
  if(/belt|buckle|pouch|strap|harness|gear|armor|pauldron|glove|scarf|patch|badge|cross|button/.test(n))return 'gear';
  if(/skin|body|face|head|hand|arm|neck|flesh/.test(n))return 'skin';
  return 'misc';
@@ -216,52 +224,138 @@ function createRecord(key,def){
    /* Blend layers must draw after the opaque skin/hair: details first, then
       brows, then lashes. */
    o.renderOrder=kind==='skinDetail'?2:kind==='brow'?3:kind==='lash'?4:0;
-   materials.push({mat:c,base:c.color?c.color.clone():new THREE.Color(1,1,1),name:(m.name||'').toLowerCase(),kind});
+   materials.push({mat:c,base:c.color?c.color.clone():new THREE.Color(1,1,1),rough:c.roughness,name:(m.name||'').toLowerCase(),kind});
    return c;
   };
   o.material=Array.isArray(src)?src.map(conv):conv(src);
  });
- const rec={root,fall,scaled,breath,shadow,model,mixer:new THREE.AnimationMixer(model),actions:{},materials,modelKey:key,actor:null,style:null,styleSig:null,mode:null,loco:'idle',action:null,speed:0,yaw:0,lastX:0,lastY:0,hitUntil:0,hitReady:0,bobPhase:0,breathPhase:Math.random()*TAU,animSeed:Math.random(),phase:Math.random()*TAU,lastSeen:0};
+ /* Cache a small set of animated torso/head/shoulder bones with their bind
+    rotations. Infected-only offsets are applied after AnimationMixer.update()
+    and the bind rotation is restored before the next mixer update, so offsets
+    never accumulate across frames and never touch the hips/legs/ground. */
+ const poseBones={};
+ model.traverse(o=>{
+  if(!o.isBone)return;
+  const boneKey=normName(o.name);
+  if(POSE_BONE_KEYS[boneKey])poseBones[boneKey]={bone:o,base:o.quaternion.clone()};
+ });
+ const rec={root,fall,scaled,breath,shadow,model,mixer:new THREE.AnimationMixer(model),actions:{},materials,poseBones,poseApplied:false,infected:false,variant:null,modelKey:key,actor:null,style:null,styleSig:null,mode:null,loco:'idle',action:null,speed:0,yaw:0,lastX:0,lastY:0,hitUntil:0,hitReady:0,bobPhase:0,breathPhase:Math.random()*TAU,animSeed:Math.random(),phase:Math.random()*TAU,lastSeen:0};
  for(const kind in CLIP_GROUPS){const clip=pickClip(def.clips,CLIP_GROUPS[kind]);if(clip)rec.actions[kind]=rec.mixer.clipAction(clip);}
  return rec;
 }
-function grimeMaterial(material,kind){
- if(material.userData.dawnGrime===kind)return;
- material.userData.dawnGrime=kind;
- const shade=kind==='skin'
-  ? 'float gray=dot(diffuseColor.rgb,vec3(.299,.587,.114)); vec3 pallid=vec3(gray*.80,gray*.91,gray*.79); diffuseColor.rgb=mix(diffuseColor.rgb,pallid,.42);'
-  : 'float gray=dot(diffuseColor.rgb,vec3(.299,.587,.114)); vec3 pallid=vec3(gray*.78,gray*.75,gray*.64); diffuseColor.rgb=mix(diffuseColor.rgb,pallid,.36);';
- material.onBeforeCompile=shader=>{
-  shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',['#include <color_fragment>',shade].join(String.fromCharCode(10)));
- };
- material.customProgramCacheKey=()=>('dawnwatch-grime-'+kind);
- material.needsUpdate=true;
+/* Infected colour treatment. The shader only edits diffuseColor after the
+   authored map has been sampled, so stubble, lashes, brows and hair alpha keep
+   their soft gradients instead of turning into opaque black cards. */
+const INFECTED_SHADER={
+ skin:[
+  'float dwLum=dot(diffuseColor.rgb,vec3(.299,.587,.114));',
+  'vec3 dwCool=vec3(dwLum*.72,dwLum*.92,dwLum*.85);',
+  'vec3 dwPale=vec3(dwLum*1.03,dwLum*1.10,dwLum*1.05);',
+  'vec3 dwSkin=mix(dwCool,dwPale,.30+.24*uDwTone);',
+  'diffuseColor.rgb=mix(diffuseColor.rgb,dwSkin,.58);',
+  '#ifdef USE_UV',
+  'float dwA=sin(vUv.x*11.0+uDwSeed)*sin(vUv.y*17.0-uDwSeed*.7);',
+  'float dwB=sin((vUv.x+vUv.y)*29.0+uDwSeed*1.9);',
+  'float dwPatch=.5+.5*(dwA*.68+dwB*.32);',
+  'diffuseColor.rgb*=.90+.16*dwPatch;',
+  'diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.78,.91,.86),.22*(1.0-dwPatch));',
+  '#endif'
+ ].join('\n'),
+ cloth:[
+  'float dwLum=dot(diffuseColor.rgb,vec3(.299,.587,.114));',
+  'vec3 dwAged=vec3(dwLum*(.70+.05*uDwTone),dwLum*(.75+.04*uDwTone),dwLum*(.63+.05*uDwTone));',
+  'diffuseColor.rgb=mix(diffuseColor.rgb,dwAged,.48);',
+  '#ifdef USE_UV',
+  'float dwA=sin(vUv.x*9.0+uDwSeed*.8)*sin(vUv.y*15.0-uDwSeed);',
+  'float dwB=sin(vUv.x*31.0+vUv.y*23.0+uDwSeed*2.1);',
+  'float dwWear=.5+.5*(dwA*.72+dwB*.28);',
+  'float dwWornEdge=smoothstep(.63,.90,dwWear);',
+  'diffuseColor.rgb*=.86+.19*dwWear;',
+  'diffuseColor.rgb=mix(diffuseColor.rgb,vec3(dwLum*.50,dwLum*.47,dwLum*.39),dwWornEdge*.18);',
+  '#endif'
+ ].join('\n'),
+ hair:[
+  'float dwLum=dot(diffuseColor.rgb,vec3(.299,.587,.114));',
+  'diffuseColor.rgb=mix(diffuseColor.rgb,vec3(dwLum*.90,dwLum*.89,dwLum*.86),.16+.08*uDwTone);'
+ ].join('\n'),
+ eye:[
+  'float dwLum=dot(diffuseColor.rgb,vec3(.299,.587,.114));',
+  'vec3 dwFog=vec3(.56,.62,.60)+vec3(.07,.06,.05)*uDwTone;',
+  'diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(dwLum),dwFog,.52),.55);'
+ ].join('\n')
+};
+function infectedMaterial(material,kind,variant){
+ const shade=INFECTED_SHADER[kind];
+ if(!shade||!material.isMeshStandardMaterial)return;
+ const data=material.userData;
+ let uniforms=data.dawnInfectedUniforms;
+ if(!uniforms||data.dawnGrime!==kind){
+  uniforms={uDwSeed:{value:variant.seed},uDwTone:{value:variant.tone}};
+  data.dawnInfectedUniforms=uniforms;
+  data.dawnGrime=kind;
+  material.onBeforeCompile=shader=>{
+   shader.uniforms.uDwSeed=uniforms.uDwSeed;
+   shader.uniforms.uDwTone=uniforms.uDwTone;
+   shader.fragmentShader='uniform float uDwSeed;\nuniform float uDwTone;\n'+shader.fragmentShader.replace('#include <color_fragment>',['#include <color_fragment>',shade].join('\n'));
+  };
+  material.customProgramCacheKey=()=>('dawnwatch-infected-'+kind);
+  material.needsUpdate=true;
+ } else {
+  uniforms.uDwSeed.value=variant.seed;
+  uniforms.uDwTone.value=variant.tone;
+ }
 }
 function cleanMaterial(item){
  const material=item.mat;
- if(!material.userData.dawnGrime)return;
- material.userData.dawnGrime=false;
+ if(!material.userData.dawnInfectedUniforms)return;
+ material.userData.dawnInfectedUniforms=null;
+ material.userData.dawnGrime=null;
  material.onBeforeCompile=()=>{};
  material.customProgramCacheKey=()=>('dawnwatch-clean');
  material.needsUpdate=true;
 }
+function infectedVariant(actor,style){
+ const tint=actor&&Number.isFinite(actor.tint)?actor.tint:0;
+ const tag=String(actor&&actor.type||style&&style.key||'walker');
+ let hash=0;for(let i=0;i<tag.length;i++)hash=(hash*31+tag.charCodeAt(i))>>>0;
+ const seed=((hash%1000)*.37+tint*149)%TAU;
+ const tone=Math.max(0,Math.min(1,(Math.sin(seed*1.31+hash*.0021)+1)*.5));
+ return {seed:(seed+TAU)%TAU,tone,shift:Math.max(-1,Math.min(1,tint/.07||0))};
+}
 function applyStyle(rec,style){
  if(!style||rec.styleSig===style.key)return;rec.styleSig=style.key;
- const infected=!['qin','lin','qi'].includes(style.key);
+ const infected=!FRIENDLY_IDS.includes(style.key);
+ const variant=infected?infectedVariant(rec.actor,style):null;
+ rec.infected=infected;rec.variant=variant;
  const bootTint=new THREE.Color('#2b2d2a');
+ const fogEye=new THREE.Color('#b7c4be');
  for(const item of rec.materials){
   const kind=item.kind,n=item.name;
-  /* Eyes, teeth, tongue, cap underbrim and the BLEND skin-detail map keep their
-     authored colours. Tinting or grime-multiplying them is what blackened the
-     stubble and mouth in the previous pass. */
-  if(kind==='eye'||kind==='teeth'||kind==='mouth'||kind==='skinDetail'||kind==='trim'){
+  /* The clouded eye is a separate opaque material. Desaturate it and dull the
+     gloss for infected actors; friends keep the authored eye exactly as-is. */
+  if(kind==='eye'){
+   item.mat.color.copy(item.base);
+   if(infected){
+    item.mat.color.lerp(fogEye,.28);
+    item.mat.roughness=Math.max(Number.isFinite(item.rough)?item.rough:.20,.52);
+    item.mat.metalness=0;
+    infectedMaterial(item.mat,'eye',variant);
+   } else {
+    item.mat.roughness=Number.isFinite(item.rough)?item.rough:item.mat.roughness;
+    cleanMaterial(item);
+   }
+   continue;
+  }
+  /* Teeth, tongue, cap underbrim and the BLEND skin-detail map keep their
+     authored colours. Tinting them is what blackened the stubble/mouth. */
+  if(kind==='teeth'||kind==='mouth'||kind==='skinDetail'||kind==='trim'){
    item.mat.color.copy(item.base);cleanMaterial(item);continue;
   }
   let target=style.colors.neutral,strength=.12;
   if(kind==='hair'){target=style.colors.hair;strength=item.mat.map?.30:.50;}
   else if(kind==='brow'||kind==='lash'){target=style.colors.hair;strength=.62;}
-  else if(kind==='pants'){target=style.colors.pants;strength=item.mat.map?.5:.78;}
-  else if(kind==='cloth'){target=style.colors.cloth;strength=item.mat.map?.5:.8;}
+  else if(kind==='pants'){target=style.colors.pants;strength=item.mat.map?(infected?.52:.5):.78;}
+  else if(kind==='cloth'){target=style.colors.cloth;strength=item.mat.map?(infected?.52:.5):.8;}
   else if(kind==='cap'){target=style.colors.cloth;strength=.45;}
   else if(kind==='boot'){target=bootTint;strength=item.mat.map?.45:.62;}
   else if(kind==='gear'){
@@ -269,17 +363,31 @@ function applyStyle(rec,style){
    else if(/cross|button/.test(n)){target=style.colors.accent;strength=.58;}
    else {target=style.colors.accent;strength=.38;}
   }
-  else if(kind==='skin'){target=style.colors.skin;strength=item.mat.map?(infected?.20:.10):.5;}
+  else if(kind==='skin'){target=style.colors.skin;strength=item.mat.map?(infected?.34:.10):.5;}
   else {target=item.mat.map?style.colors.neutral:style.colors.cloth;strength=item.mat.map?.1:.4;}
   item.mat.color.copy(item.base).lerp(target,strength);
-  if(infected&&(kind==='skin'||kind==='cloth'||kind==='pants'||kind==='boot'||kind==='cap'))grimeMaterial(item.mat,kind==='skin'?'skin':'cloth');
-  else cleanMaterial(item);
+  if(infected&&variant&&item.mat.color){
+   /* Small per-spawn shift keeps repeated walkers/runners from reading as
+    * clones while staying inside a cold, dirty palette. */
+   item.mat.color.offsetHSL(variant.shift*.006,variant.shift*.025,(variant.tone-.5)*.045);
+  }
+  if(infected&&variant){
+   let shaderKind=null;
+   if(kind==='skin')shaderKind='skin';
+   else if(kind==='hair')shaderKind='hair';
+   else if(kind==='cloth'||kind==='pants'||kind==='boot'||kind==='cap')shaderKind='cloth';
+   if(shaderKind)infectedMaterial(item.mat,shaderKind,variant);
+   else cleanMaterial(item);
+  } else cleanMaterial(item);
  }
 }
 function applyHeight(rec,actor,ctx,def){
  const kind=actor.squad&&actor.squad.height||actor.kind&&actor.kind.height||ctx.types&&actor.type&&ctx.types[actor.type]&&ctx.types[actor.type].height||1.75;
  const s=Math.max(.45,Math.min(2.4,kind/(def.nativeHeight||1.75)));
- rec.scaled.scale.setScalar(s);
+ const infected=!actor.friendly&&!actor.squad;
+ const width=infected?(INFECTED_WIDTH[actor.type]||1):1;
+ rec.visualWidth=width;
+ rec.scaled.scale.set(s*width,s,s*width);
 }
 function acquire(actor,style,dist,def,ctx){
  let rec=null;const pool=state.pool.get(style.model);
@@ -287,9 +395,10 @@ function acquire(actor,style,dist,def,ctx){
  if(!rec)rec=createRecord(style.model,def);
  rec.actor=actor;rec.modelKey=style.model;rec.style=style;rec.styleSig=null;
  rec.root.visible=true;rec.speed=0;rec.mode=null;rec.loco='idle';rec.action=null;rec.hitUntil=0;rec.hitReady=0;rec.bobPhase=0;
+ rec.infected=false;rec.variant=null;rec.poseApplied=false;
  rec.breathPhase=Math.random()*TAU;rec.phase=Math.random()*TAU;
  rec.fall.rotation.set(0,0,0);rec.fall.position.set(0,0,0);rec.breath.rotation.set(0,0,0);
- rec.shadow.scale.set(.36,.46,1);rec.mixer.stopAllAction();
+ rec.shadow.scale.set(.36,.46,1);rec.mixer.stopAllAction();resetPoseBones(rec);
  rec.lastX=actor.x;rec.lastY=actor.y;rec.lastSeen=performance.now()/1000;
  rec.yaw=Number.isFinite(actor.yaw)?actor.yaw:Math.atan2(ctx.view.y-actor.y,ctx.view.x-actor.x);
  applyStyle(rec,style);applyHeight(rec,actor,ctx,def);
@@ -297,6 +406,7 @@ function acquire(actor,style,dist,def,ctx){
 }
 function release(rec){
  if(!rec.actor)return;state.active.delete(rec.actor);rec.actor=null;rec.root.visible=false;
+ resetPoseBones(rec);rec.poseApplied=false;
  const pool=state.pool.get(rec.modelKey)||[];
  if(pool.length<10){pool.push(rec);state.pool.set(rec.modelKey,pool);}
  else {state.scene.remove(rec.root);for(const item of rec.materials)item.mat.dispose();}
@@ -313,6 +423,56 @@ function playAction(rec,action,once,fade){
   else {prev.fadeOut(fade||.2);action.fadeIn(fade||.2);}
  } else if(!prev)action.fadeIn(fade||.15);
  rec.action=action;
+}
+const poseEuler=new THREE.Euler(),poseQuat=new THREE.Quaternion();
+function resetPoseBones(rec){
+ if(!rec||!rec.poseBones)return;
+ const bones=rec.poseBones;
+ for(const key in bones)bones[key].bone.quaternion.copy(bones[key].base);
+}
+function poseBone(bones,key,x,y,z){
+ const entry=bones&&bones[key];
+ if(!entry)return;
+ poseEuler.set(x,y,z,'XYZ');
+ poseQuat.setFromEuler(poseEuler);
+ entry.bone.quaternion.multiply(poseQuat);
+}
+/* Infected-only additive posture, applied after the mixer has evaluated the
+   inherited clip. A resets to the bind rotation happens every frame before the
+   next mixer update, so these offsets cannot accumulate. Hips and leg bones are
+   intentionally excluded: feet stay on the clip's ground contact. */
+function applyInfectedPose(rec,mode,loco){
+ const bones=rec.poseBones;if(!bones)return;
+ const a=rec.actor||{},type=a.type||(rec.style&&rec.style.model)||'walker';
+ const brute=type==='brute'||type==='boss';
+ const fast=type==='runner'||type==='screamer';
+ const build=brute?1.15:fast?.92:1;
+ const phase=rec.phase||0,breathe=rec.breathPhase||0;
+ const drift=Math.sin(breathe*.37+phase)*.65+Math.sin(breathe*.19+phase*1.73)*.35;
+ const tremble=Math.sin(breathe*2.9+phase*2.1)*.0045;
+ const move=loco==='run'?.42:loco==='walk'?.70:1;
+ const w=(mode==='hit'?.55:1)*move*build;
+ const lean=(.050+.012*drift)*w;
+ const side=(brute?.050:fast?-.032:.018)*w;
+ const headRoll=(brute?.075:fast?.105:.090)*w;
+ const headTurn=(fast?-.095:brute?.055:.075)*w+drift*.030*w;
+ const tick=Math.sin(breathe*.23+phase*2.7);
+ const twitch=tick>.93?(tick-.93)*.12:0;
+ poseBone(bones,'spine',lean,drift*.010*w,side*.55);
+ poseBone(bones,'spine1',lean*.58,-drift*.008*w,side*.42);
+ poseBone(bones,'spine2',lean*.30,0,side*.26);
+ poseBone(bones,'neck',lean*.22+tremble,-headTurn*.32,-headRoll*.18);
+ poseBone(bones,'head',lean*.10+tremble*.6+twitch,headTurn,headRoll+twitch*.8);
+ poseBone(bones,'leftshoulder',0,0,.038*w+drift*.010*w);
+ poseBone(bones,'rightshoulder',0,0,-.062*w-drift*.012*w);
+ if(loco==='walk'||loco==='run'){
+  const swing=Math.sin(rec.bobPhase*.5+phase);
+  poseBone(bones,'leftarm',swing*.020*w,0,.030*w);
+  poseBone(bones,'rightarm',-swing*.016*w,0,-.040*w);
+ } else {
+  poseBone(bones,'leftarm',0,0,.026*w);
+  poseBone(bones,'rightarm',0,0,-.034*w);
+ }
 }
 function updateActor(rec,ctx,dt,now){
  const a=rec.actor;if(!a)return;
@@ -368,7 +528,14 @@ function updateActor(rec,ctx,dt,now){
  if(action){
   if(mode==='walk'||mode==='run'){
    const ref=mode==='run'?3.15:(!a.friendly&&a.type!=='runner'?1.02:1.32);
-   action.setEffectiveTimeScale(Math.max(.55,Math.min(1.65,rec.speed/ref)));
+   let scale=Math.max(.55,Math.min(1.65,rec.speed/ref));
+   /* A few percent of slow hitch on top of the displacement-matched stride;
+      the clip is still chosen by actual movement speed. */
+   if(rec.infected){
+    const hitch=Math.sin(rec.bobPhase*.19+rec.phase*1.7)*.5+Math.sin(rec.bobPhase*.071+rec.phase*3.1)*.5;
+    scale*=1+hitch*.055;
+   }
+   action.setEffectiveTimeScale(scale);
   } else if(mode==='idle')action.setEffectiveTimeScale(.90+rec.animSeed*.12);
  }
  const hunch=!a.friendly&&!dead&&!down?(a.type==='runner'?.10:a.type==='brute'?.07:.12):0;
@@ -382,7 +549,7 @@ function updateActor(rec,ctx,dt,now){
  rec.breathPhase+=dt*(1.02+rec.animSeed*.30);
  const pace=dead||down?0:Math.min(11.5,1.6+rec.speed*2.4)+(dead||down?0:2.2);
  rec.bobPhase+=dt*pace;
- const swayAmp=dead||down?0:mode==='run'?.030:mode==='walk'?.016:.0035;
+ const swayAmp=dead||down?0:mode==='run'?.030:mode==='walk'?.016:(rec.infected?.0055:.0035);
  const swayTarget=Math.sin(rec.bobPhase*.5+rec.phase)*swayAmp;
  rec.fall.rotation.z+=(swayTarget-rec.fall.rotation.z)*Math.min(1,dt*7);
  const amp=dead||down?0:mode==='run'?.026:mode==='walk'?.016:.004;
@@ -400,7 +567,16 @@ function updateActor(rec,ctx,dt,now){
   const grow=dead?1.6:down?1.25:1;
   rec.shadow.scale.set((heavy?.50:.36)*s*grow,(heavy?.58:.46)*s*grow,1);
  }
+ if(rec.infected&&rec.poseBones){
+  if(dead||down){
+   if(rec.poseApplied){resetPoseBones(rec);rec.poseApplied=false;}
+  } else resetPoseBones(rec);
+ }
  rec.mixer.update(dt);
+ if(rec.infected&&rec.poseBones&&!dead&&!down){
+  applyInfectedPose(rec,mode,loco);
+  rec.poseApplied=true;
+ }
 }
 function claim(ctx){
  if(state.disabled)return null;
@@ -456,4 +632,4 @@ function render(){
  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,null);
  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);gl.pixelStorei(gl.UNPACK_ALIGNMENT,4);
 }
-window.DawnwatchCharacters={claim,render,status:()=>({disabled:state.disabled,models:Array.from(state.models,([key,data])=>[key,data.status]),active:state.active.size,claimed:state.claimed.size,lost:!!state.gl?.isContextLost()}),debug:()=>Array.from(state.active.values()).filter(r=>r.actor).map(r=>({id:r.actor.squad&&r.actor.squad.id||r.actor.type,model:r.modelKey,mode:r.mode,loco:r.loco,speed:+r.speed.toFixed(2),clips:Object.keys(r.actions),materials:r.materials.map(m=>m.name+'='+m.kind)}))};
+window.DawnwatchCharacters={claim,render,status:()=>({disabled:state.disabled,models:Array.from(state.models,([key,data])=>[key,data.status]),active:state.active.size,claimed:state.claimed.size,lost:!!state.gl?.isContextLost()}),debug:()=>Array.from(state.active.values()).filter(r=>r.actor).map(r=>({id:r.actor.squad&&r.actor.squad.id||r.actor.type,model:r.modelKey,mode:r.mode,loco:r.loco,speed:+r.speed.toFixed(2),infected:r.infected,visualWidth:r.visualWidth||1,variant:r.variant?{seed:+r.variant.seed.toFixed(2),tone:+r.variant.tone.toFixed(2),shift:+r.variant.shift.toFixed(2)}:null,poseBones:Object.keys(r.poseBones||{}).length,poseApplied:!!r.poseApplied,clips:Object.keys(r.actions),materials:r.materials.map(m=>m.name+'='+m.kind)}))};

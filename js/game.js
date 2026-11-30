@@ -17,7 +17,13 @@ let fovScale=Math.min(1.15,Math.max(.85,Number(read('blackout-fov','1'))||1));
 let effectsOn=read('blackout-fx','1')!=='0';
 let masterVolume=Math.min(1,Math.max(0,Number(read('blackout-vol','.8'))||.8));
 let gameMode=read('blackout-mode','standard')==='endless'?'endless':'standard';
-let depth, rays, focal, sky, floor, eye=1.35;
+/* Jump uses a real vertical offset above floorAt(); the eye follows that
+   offset every frame while a separate smoothed base keeps stairs gentle. */
+const PLAYER_EYE_HEIGHT=1.35;
+const PLAYER_HEADROOM=1.72;
+const JUMP_TAKEOFF_SPEED=4.6;
+const JUMP_GRAVITY=14;
+let depth, rays, focal, sky, floor, eye=PLAYER_EYE_HEIGHT, eyeFloor=0;
 let playStyle=read('blackout-style','survival')==='story'?'story':'survival';
 let survivalMap=read('blackout-map','yard');
 if(!MAPS[survivalMap]) survivalMap='yard';
@@ -366,8 +372,71 @@ function initAmmo() {
   ammo[def.id]={mag:stats.capacity,reserve:stats.startReserve};
  }
 }
+/* ------------------------------------------------------------
+   玩家跳跃：脚部世界高度 = floorAt() + jumpHeight。水平移动仍完全
+   复用 move()/fits()，因此跳跃不会穿墙、越过不可通行格或改变剧情
+   检查点判定；竖直方向只受 dt 积分和当前格天花板限制。
+   ------------------------------------------------------------ */
+function jumpRoom(x,y,ground) {
+ const ceiling=bloodCeilingAt(x,y);
+ if(!Number.isFinite(ceiling)) return Infinity;
+ return Math.max(0,ceiling-PLAYER_HEADROOM-ground);
+}
+function resetPlayerVertical() {
+ if(!player) return;
+ const ground=floorAt(player.x,player.y);
+ player.jumpHeight=0;player.verticalVelocity=0;player.grounded=true;
+ player.footHeight=ground;player.jumpCount=0;
+ eyeFloor=ground;eye=PLAYER_EYE_HEIGHT+ground;
+}
+function jump() {
+ if(mode!=='play'||!player||player.hp<=0||!player.grounded) return false;
+ const ground=floorAt(player.x,player.y),room=jumpRoom(player.x,player.y,ground);
+ if(!(room>.01)) return false;
+ player.grounded=false;
+ player.verticalVelocity=Math.min(JUMP_TAKEOFF_SPEED,Math.sqrt(2*JUMP_GRAVITY*room));
+ player.jumpHeight=Math.max(player.jumpHeight,.001);
+ player.jumpCount=(player.jumpCount||0)+1;
+ return true;
+}
+function updatePlayerVertical(dt) {
+ if(!player) return;
+ const ground=floorAt(player.x,player.y);
+ if(player.grounded) {
+  player.jumpHeight=0;player.verticalVelocity=0;
+ } else {
+  player.verticalVelocity-=JUMP_GRAVITY*dt;
+  player.jumpHeight+=player.verticalVelocity*dt;
+  const room=jumpRoom(player.x,player.y,ground);
+  if(player.jumpHeight>room) {
+   player.jumpHeight=room;
+   if(player.verticalVelocity>0) player.verticalVelocity=0;
+  }
+  if(player.jumpHeight<=0) {
+   player.jumpHeight=0;player.verticalVelocity=0;player.grounded=true;
+  }
+ }
+ player.footHeight=ground+player.jumpHeight;
+ /* Stairs keep their original smoothed rise; the jump part is applied
+    directly so eye height visibly follows the physical offset. */
+ eyeFloor+=(ground-eyeFloor)*(1-Math.exp(-dt*11));
+ eye=eyeFloor+PLAYER_EYE_HEIGHT+player.jumpHeight;
+}
+globalThis.DawnwatchJumpDebug=Object.freeze({
+ constants:Object.freeze({eyeHeight:PLAYER_EYE_HEIGHT,headroom:PLAYER_HEADROOM,takeoff:JUMP_TAKEOFF_SPEED,gravity:JUMP_GRAVITY}),
+ state:()=>{
+  if(!player) return null;
+  const ground=floorAt(player.x,player.y);
+  return Object.freeze({
+   eye,eyeFloor,ground,ceiling:bloodCeilingAt(player.x,player.y),
+   jumpHeight:player.jumpHeight,verticalVelocity:player.verticalVelocity,
+   grounded:player.grounded,footHeight:player.footHeight,
+   jumpCount:player.jumpCount,headroom:jumpRoom(player.x,player.y,ground)
+  });
+ }
+});
 function reset() {
- player={...worldStart,hp:100};eye=1.35+floorAt(player.x,player.y);
+ player={...worldStart,hp:100};resetPlayerVertical();
  enemies=[];acidShots=[];initAmmo();
  npcs=[];corpses=[];bloodMotes=[];bloodPools=[];tracers=[];dialogueQueue=[];dialogueCurrent=null;story=null;
  used=supplies.map(()=>0);wave=0;waveTime=0;spawnQueue=[];spawnClock=0;kills=0;gun=0;runCredits=0;
@@ -2485,9 +2554,8 @@ function update(dt) {
    footstep(running?.047:.031,0,false,running?1.04:.91,newBeat);
   }
  } else step+=dt*1.3;
- const targetEye=1.35+floorAt(player.x,player.y);
- eye+=(targetEye-eye)*(1-Math.exp(-dt*11));
- if(firing||keys.has('Space')) fire();
+ updatePlayerVertical(dt);
+ if(firing) fire();
  updateAcid(dt);
  updateGrenades(dt);
  updateBlood(dt);
@@ -2894,7 +2962,12 @@ addEventListener('keydown',event=>{
   return;
  }
  if(mode!=='play') return;
- if(code.startsWith('Arrow')||code==='Space') event.preventDefault();
+ if(code==='Space') {
+  event.preventDefault();
+  if(!event.repeat) jump();
+  return;
+ }
+ if(code.startsWith('Arrow')) event.preventDefault();
  keys.add(code);
  if(event.repeat) return;
  if(code==='KeyR') reload();
@@ -2959,6 +3032,7 @@ $('touchReload').onclick=reload;
 $('touchSupply').onclick=resupply;
 $('touchNade').onclick=throwGrenade;
 $('touchMelee').onclick=melee;
+$('touchJump').onclick=jump;
 $('touchPause').onclick=pause;
 $('touchMap').onclick=$('tacticalClose').onclick=toggleTactical;
 const requestedMap=new URLSearchParams(location.search).get('map') || location.hash.replace(/^#/,'');

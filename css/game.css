@@ -580,6 +580,7 @@ body.aiming .cross{transform:translate(-50%,-50%) scale(.72);opacity:.9}
 .controls #touchNade{right:172px;bottom:106px;color:#ffcf7a}
 .controls #touchAim{right:18px;bottom:262px;color:#bfe8f2}
 .controls #touchMelee{right:172px;bottom:164px;color:#eaffc8}
+.controls #touchJump{left:max(16px,var(--safe-l));bottom:232px;color:#dff2b5;pointer-events:auto}
 .controls #stick{
   pointer-events:auto;position:absolute;left:16px;bottom:100px;width:120px;height:120px;
   border:1px solid rgba(184,196,167,.38);border-radius:50%;background:rgba(7,16,13,.45);touch-action:none;
@@ -906,6 +907,7 @@ body.aiming .cross{transform:translate(-50%,-50%) scale(.72);opacity:.9}
   .controls #touchNade{bottom:62px;right:158px}
   .controls #touchAim{bottom:193px;right:16px}
   .controls #touchMelee{bottom:117px;right:158px}
+  .controls #touchJump{left:max(10px,var(--safe-l));bottom:180px;width:58px;height:40px}
   .tacticalPanel{grid-template-columns:minmax(0,1fr) minmax(140px,180px);gap:14px}
   .tacticalInfo h2{font-size:23px}
   .tacticalInfo p{margin-bottom:10px}
