@@ -337,7 +337,48 @@ body.aiming .cross{transform:translate(-50%,-50%) scale(.72);opacity:.9}
 .chapterChoice.active{background:linear-gradient(180deg,rgba(226,160,100,.14),transparent 88%);color:var(--m-paper-bright);font-weight:800}
 .chapterChoice.active::before{content:"";position:absolute;left:0;right:0;top:-1px;height:2px;background:var(--m-amber)}
 .chapterChoice.active small{color:var(--m-amber)}
+.chapterChoice b{font-size:clamp(11px,1vw,13px);font-weight:800;letter-spacing:.06em;color:inherit;white-space:nowrap}
+.chapterChoice i{font:700 7.5px/1.2 var(--mono);font-style:normal;letter-spacing:.08em;color:var(--m-faint);white-space:nowrap}
+.chapterChoice[data-state=cleared] i{color:rgba(143,214,216,.72)}
+.chapterChoice[data-state=active] i{color:var(--m-amber)}
 .chapterChoice.locked{opacity:.35;cursor:not-allowed}
+
+/* 战役行动中心 · 章节详情、总进度与阶段列表 */
+.missionHead{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:14px;margin:11px 0 12px}
+.missionEyebrow{margin:0 0 5px;color:var(--m-cyan);font:700 8.5px var(--mono);letter-spacing:.18em}
+.missionHead .storyBrief{margin:0;padding-left:10px;font-size:11.5px;line-height:1.65}
+.missionTotal{min-width:104px;padding:7px 9px;background:rgba(8,18,20,.55);border:1px solid var(--m-line-soft);border-top:1px solid var(--m-line);text-align:right}
+.missionTotalLabel{display:block;color:var(--m-faint);font:700 7.5px var(--mono);letter-spacing:.13em;white-space:nowrap}
+.missionTotal b{display:block;margin-top:2px;color:var(--m-paper);font:800 13px var(--mono);letter-spacing:.04em;white-space:nowrap}
+.missionTrack{display:block;height:3px;margin-top:6px;background:#31474a;overflow:hidden}
+.missionTrack i{display:block;width:0;height:100%;background:linear-gradient(90deg,var(--m-amber),var(--m-cyan));transition:width .2s}
+.missionBody{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.04fr);gap:10px;margin-top:10px}
+.missionCard{min-width:0;padding:10px 11px;background:linear-gradient(180deg,rgba(143,214,216,.045),rgba(8,18,20,.32));border:1px solid var(--m-line-soft);border-top:1px solid var(--m-line)}
+.missionPlaceRow{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.missionPlace{min-width:0;overflow:hidden;color:var(--m-cyan);font:700 8.5px var(--mono);letter-spacing:.1em;white-space:nowrap;text-overflow:ellipsis}
+.missionState{flex:none;padding:2px 6px;border:1px solid var(--m-line);color:var(--m-faint);font:700 7.5px var(--mono);letter-spacing:.08em;white-space:nowrap}
+.missionState[data-state=cleared]{border-color:rgba(143,214,216,.45);color:var(--m-cyan)}
+.missionState[data-state=active]{border-color:rgba(226,160,100,.55);color:var(--m-amber)}
+.missionTitle{margin:5px 0 5px;font-family:var(--display);font-size:clamp(17px,1.6vw,21px);font-weight:800;line-height:1.2;letter-spacing:.05em;color:var(--m-paper)}
+.missionBriefText{margin:0 0 8px;color:#b7c4c1;font-size:11px;line-height:1.62;letter-spacing:.02em}
+.missionMeta{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--m-faint);font:700 8px var(--mono);letter-spacing:.06em}
+.missionRestart.subtle{width:100%;min-height:36px;margin-top:9px;padding:0 10px;font-size:10.5px;font-weight:750;letter-spacing:.08em;border-color:rgba(226,160,100,.48);background:rgba(226,160,100,.07);color:var(--m-amber-soft)}
+.missionRestart.subtle:hover:not(:disabled){background:rgba(226,160,100,.14);color:var(--m-paper-bright)}
+.missionStageCard{display:flex;flex-direction:column;min-height:0}
+.missionStageHead{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--m-faint);font:700 8px var(--mono);letter-spacing:.13em;white-space:nowrap}
+.missionStageHead span:last-child{color:rgba(143,214,216,.72);letter-spacing:.08em}
+.stageList{list-style:none;min-height:0;max-height:178px;margin:7px 0 0;padding:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:rgba(226,160,100,.32) transparent}
+.stageList::-webkit-scrollbar{width:6px}
+.stageList::-webkit-scrollbar-thumb{background:rgba(226,160,100,.28);border-radius:6px}
+.stageItem{display:grid;grid-template-columns:19px minmax(0,1fr) auto;align-items:center;gap:7px;padding:5px 2px 5px 0;border-top:1px solid var(--m-line-soft);color:var(--m-faint);font-size:10.5px;line-height:1.35}
+.stageItem:first-child{border-top:0}
+.stageIndex{font:700 7.5px var(--mono);letter-spacing:.02em;color:var(--m-faint)}
+.stageName{min-width:0;overflow-wrap:anywhere}
+.stageState{font:700 7.5px var(--mono);letter-spacing:.06em;white-space:nowrap}
+.stageItem.confirmed .stageState{color:rgba(143,214,216,.78)}
+.stageItem.next{background:linear-gradient(90deg,rgba(226,160,100,.13),transparent 78%);color:var(--m-paper-bright)}
+.stageItem.next .stageIndex,.stageItem.next .stageState{color:var(--m-amber)}
+.stageItem.later{opacity:.55}
 
 .utilityBar{
   display:flex;
@@ -809,6 +850,11 @@ body.aiming .cross{transform:translate(-50%,-50%) scale(.72);opacity:.9}
   .chapterList{grid-template-columns:repeat(3,minmax(0,1fr))}
   .chapterChoice:nth-child(3n+1){border-left:0;padding-left:0}
   .chapterChoice:nth-child(n+4){border-top:1px solid var(--m-line-soft)}
+  .missionHead{grid-template-columns:minmax(0,1fr);gap:8px}
+  .missionTotal{text-align:left}
+  .missionTotal b{font-size:12px}
+  .missionBody{grid-template-columns:minmax(0,1fr)}
+  .stageList{max-height:190px}
   .plate{min-width:90px;padding:7px 9px}
   .plate strong{font-size:24px}
   .healthBar{width:75px}
@@ -875,9 +921,19 @@ body.aiming .cross{transform:translate(-50%,-50%) scale(.72);opacity:.9}
   .modeRow{margin-top:3px;gap:10px}
   .modeChoice{min-height:24px;font-size:10.5px}
   .chapterList{margin-top:4px}
-  .chapterChoice{min-height:44px;padding:4px 6px;font-size:11px}
-  .chapterChoice small{font-size:7px}
+  .chapterChoice{min-height:52px;padding:4px 6px;font-size:10.5px}
+  .chapterChoice small,.chapterChoice i{font-size:7px}
   .storyBrief{display:none}
+  .missionHead{grid-template-columns:minmax(0,1fr) auto;gap:10px;margin:6px 0 8px}
+  .missionEyebrow{margin:0;font-size:7.5px}
+  .missionTotal{padding:5px 7px}
+  .missionBody{gap:7px;margin-top:7px}
+  .missionCard{padding:7px 8px}
+  .missionTitle{margin:3px 0;font-size:15px}
+  .missionBriefText{margin-bottom:6px;font-size:10.5px;line-height:1.5}
+  .missionRestart.subtle{min-height:29px;margin-top:6px;font-size:10px}
+  .stageList{max-height:112px;margin-top:5px}
+  .stageItem{padding:4px 2px 4px 0;font-size:10px}
   .utilityBar{margin-top:8px;padding-top:6px}
   .utility{min-height:24px;padding:2px 0;font-size:10.5px}
   .utility+.utility{padding-left:13px}
@@ -942,4 +998,64 @@ body.aiming .cross{transform:translate(-50%,-50%) scale(.72);opacity:.9}
   #menu *{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
   .sceneLive i{animation:none}
   .primary.startBtn:hover>span{transform:none}
+}
+
+/* Dedicated campaign board on wider screens; survival retains its layout. */
+#storyDock{min-width:0;pointer-events:auto}
+#menu.campaignDocked .menuMain{grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);align-items:center;gap:clamp(34px,5vw,88px)}
+#menu.campaignDocked .scenePanel{align-self:center;min-height:0;gap:12px;padding:0}
+#menu.campaignDocked .scenePanel::before,#menu.campaignDocked .sceneWindow{display:none}
+#menu.campaignDocked .sceneTop{margin:0}
+#menu.campaignDocked .sceneInfo{padding:12px 0 0;background:transparent}
+#menu.campaignDocked .sceneInfo .mapTag b{font-size:22px}
+#menu.campaignDocked .sceneInfo .sceneFoot{margin-top:10px}
+#menu.campaignDocked .storyPanel{
+ width:100%;margin:0;padding:clamp(20px,2.3vw,34px);
+ border:1px solid rgba(159,200,194,.25);border-top:2px solid var(--m-amber);
+ background:linear-gradient(145deg,rgba(9,22,23,.96),rgba(9,17,19,.9));
+ box-shadow:0 24px 65px rgba(0,0,0,.45)
+}
+#menu.campaignDocked .missionEyebrow{font:800 14px/1.4 var(--sans);letter-spacing:.1em;color:var(--m-paper)}
+#menu.campaignDocked .missionHead{margin:0 0 18px}
+#menu.campaignDocked .choiceCaption{font-size:10px}
+#menu.campaignDocked .missionHead .storyBrief{font-size:12px}
+#menu.campaignDocked .chapterChoice{min-height:69px;padding:12px 7px}
+#menu.campaignDocked .chapterChoice small,#menu.campaignDocked .chapterChoice i{font-size:10px}
+#menu.campaignDocked .chapterChoice b{font-size:14px;white-space:normal}
+#menu.campaignDocked .chapterChoice.locked{opacity:.52}
+#menu.campaignDocked .missionBody{gap:12px;margin-top:16px}
+#menu.campaignDocked .missionCard{padding:14px}
+#menu.campaignDocked .missionBriefText,#menu.campaignDocked .stageItem{font-size:13px}
+#menu.campaignDocked .stageState,#menu.campaignDocked .stageIndex,#menu.campaignDocked .missionMeta,#menu.campaignDocked .missionStageHead{font-size:10px}
+#menu.campaignDocked .missionPlace,#menu.campaignDocked .missionState{font-size:10px}
+#menu.campaignDocked .missionRestart{min-height:40px;font-size:12px}
+#menu.campaignDocked .stageList{max-height:240px}
+#menu.campaignDocked .stageItem{grid-template-columns:24px minmax(0,1fr) auto;min-height:29px;gap:8px}
+#menu.campaignDocked .stageItem.later{opacity:.78}
+#menu.campaignDocked .stageItem.confirmed{color:#9eb2ad}
+@media(max-width:650px) and (orientation:portrait){
+ #menu.campaignMenu .gameTitle{font-size:clamp(42px,12.5vw,62px);margin-top:8px}
+ #menu.campaignMenu .titleLatin{margin-top:8px}
+ #menu.campaignMenu .blurb{display:none}
+ #menu.campaignMenu .launch,#menu.campaignMenu .playModes{margin-top:12px}
+ #menu.campaignMenu .storyPanel{margin-top:14px}
+ #menu.campaignMenu .missionHead{grid-template-columns:minmax(0,1fr) auto;align-items:center;margin:4px 0 12px}
+ #menu.campaignMenu .missionEyebrow{font-size:11px;line-height:1.45}
+ #menu.campaignMenu .missionHead .storyBrief{display:none}
+ #menu.campaignMenu .missionTotal{min-width:108px;text-align:right}
+ #menu.campaignMenu .missionBriefText,#menu.campaignMenu .stageItem{font-size:12.5px}
+ #menu.campaignMenu .stageState,#menu.campaignMenu .stageIndex{font-size:10px}
+ #menu.campaignMenu .stageItem{min-height:30px}
+ #menu.campaignMenu .stageList{max-height:215px}
+ #menu.campaignMenu .chapterChoice.locked{opacity:.55}
+ #menu.campaignMenu .missionRestart{min-height:40px}
+}
+@media(min-width:1000px) and (max-height:700px){
+ #menu.campaignDocked .storyPanel{padding:18px}
+ #menu.campaignDocked .chapterChoice{min-height:55px;padding:7px 5px}
+ #menu.campaignDocked .missionCard{padding:10px}
+ #menu.campaignDocked .missionHead{margin-bottom:10px}
+ #menu.campaignDocked .missionBody{margin-top:10px}
+ #menu.campaignDocked .stageList{max-height:164px}
+ #menu.campaignDocked .sceneInfo .sceneFoot{margin-top:6px}
 }

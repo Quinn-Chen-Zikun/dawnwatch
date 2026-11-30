@@ -13,9 +13,11 @@
  const MAP_IDS=Object.keys(MAPS);
  const STORY_CHAPTER_MAX=STORY_CHAPTERS.length-1;
  const STORY_PROGRESS_MAX=STORY_CHAPTERS.length;
+ const STORY_CHECKPOINT_KEY='blackout-story-checkpoint';
+ const STORY_CHECKPOINT_MAX_BYTES=96;
  const BASE_KEYS=[
   SAVE_KEY,'blackout-best','blackout-mode','blackout-style','blackout-map',
-  'blackout-story-chapter','blackout-story-progress',
+  'blackout-story-chapter','blackout-story-progress',STORY_CHECKPOINT_KEY,
   'blackout-muted','blackout-sens','blackout-fov','blackout-fx','blackout-vol'
  ];
  const BACKUP_TOP_LEVEL_KEYS=new Set(['format','version','exportedAt','data']);
@@ -96,6 +98,28 @@
    if(result.error) return result;
    return {value:result.value};
   }
+  if(key===STORY_CHECKPOINT_KEY) {
+   const text=String(value).trim();
+   if(!text) return {value:''};
+   if(byteSize(text)>STORY_CHECKPOINT_MAX_BYTES)
+    return {error:'剧情检查点内容超过 '+STORY_CHECKPOINT_MAX_BYTES+' 字节限制'};
+   let checkpoint=null;
+   try {checkpoint=JSON.parse(text);} catch {return {error:'剧情检查点不是有效 JSON'};}
+   if(!checkpoint||typeof checkpoint!=='object'||Array.isArray(checkpoint))
+    return {error:'剧情检查点必须是一个对象'};
+   const keys=Object.keys(checkpoint);
+   if(keys.length!==3||!keys.includes('version')||!keys.includes('chapter')||!keys.includes('act'))
+    return {error:'剧情检查点只能包含 version、chapter、act'};
+   if(checkpoint.version!==1)
+    return {error:'不支持的剧情检查点版本：'+String(checkpoint.version)};
+   if(!Number.isInteger(checkpoint.chapter)||!Number.isInteger(checkpoint.act))
+    return {error:'剧情检查点的章节和阶段必须是整数'};
+   const chapter=STORY_CHAPTERS[checkpoint.chapter];
+   if(!chapter) return {error:'剧情检查点章节不在允许范围内'};
+   if(checkpoint.act<1||checkpoint.act>=chapter.acts.length)
+    return {error:'剧情检查点阶段必须在 1 到 '+(chapter.acts.length-1)+' 之间'};
+   return {value:JSON.stringify({version:1,chapter:checkpoint.chapter,act:checkpoint.act})};
+  }
   if(key==='blackout-muted'||key==='blackout-fx') {
    if(value!=='0'&&value!=='1') return {error:key+' 只能是 0 或 1'};
    return {value};
@@ -124,6 +148,16 @@
    &&Object.prototype.hasOwnProperty.call(entries,'blackout-story-progress')
    &&Number(entries['blackout-story-chapter'])>Number(entries['blackout-story-progress']))
    throw new Error('剧情章节不能超过剧情进度');
+  const checkpointText=entries[STORY_CHECKPOINT_KEY];
+  if(checkpointText) {
+   const checkpoint=JSON.parse(checkpointText);
+   const progress=Object.prototype.hasOwnProperty.call(entries,'blackout-story-progress')
+    ?Number(entries['blackout-story-progress']):0;
+   if(progress>=STORY_CHAPTERS.length)
+    throw new Error('剧情检查点不能存在于已完成的战役中');
+   if(checkpoint.chapter!==progress)
+    throw new Error('剧情检查点必须属于当前解锁章节');
+  }
   return entries;
  }
 

@@ -30,6 +30,63 @@ if(!MAPS[survivalMap]) survivalMap='yard';
 let storyChapter=Math.max(0,Math.min(4,Number(read('blackout-story-chapter','0'))||0));
 let storyProgress=Math.max(0,Math.min(5,Number(read('blackout-story-progress','0'))||0));
 if(storyChapter>storyProgress) storyChapter=storyProgress;
+const STORY_CHECKPOINT_KEY='blackout-story-checkpoint';
+/* 剧情断点只记录“当前解锁章”的下一阶段 index，并严格限制为非终章阶段。 */
+function parseStoryCheckpoint(raw) {
+ if(typeof raw!=='string'||!raw||raw.length>96) return null;
+ let data=null;
+ try {data=JSON.parse(raw);} catch {return null;}
+ if(!data||typeof data!=='object'||Array.isArray(data)) return null;
+ const keys=Object.keys(data);
+ if(keys.length!==3||!keys.includes('version')||!keys.includes('chapter')||!keys.includes('act')) return null;
+ if(data.version!==1||!Number.isInteger(data.chapter)||!Number.isInteger(data.act)) return null;
+ const chapter=STORY_CHAPTERS[data.chapter];
+ if(!chapter||data.act<1||data.act>=chapter.acts.length) return null;
+ return {chapter:data.chapter,act:data.act};
+}
+function readStoryCheckpoint() {
+ const checkpoint=parseStoryCheckpoint(read(STORY_CHECKPOINT_KEY,''));
+ if(!checkpoint||checkpoint.chapter!==storyProgress||storyProgress>=STORY_CHAPTERS.length) return null;
+ return checkpoint;
+}
+function storyCheckpointForChapter(index) {
+ const checkpoint=readStoryCheckpoint();
+ return checkpoint&&checkpoint.chapter===index?checkpoint:null;
+}
+function saveStoryCheckpoint(chapterIndex,nextAct) {
+ const chapter=STORY_CHAPTERS[chapterIndex];
+ if(!chapter||chapterIndex!==storyProgress) return false;
+ if(!Number.isInteger(nextAct)||nextAct<1||nextAct>=chapter.acts.length) return false;
+ const existing=parseStoryCheckpoint(read(STORY_CHECKPOINT_KEY,''));
+ if(existing&&existing.chapter===chapterIndex&&existing.act>=nextAct) return false;
+ return save(STORY_CHECKPOINT_KEY,JSON.stringify({version:1,chapter:chapterIndex,act:nextAct}));
+}
+function clearStoryCheckpoint(chapterIndex) {
+ const existing=parseStoryCheckpoint(read(STORY_CHECKPOINT_KEY,''));
+ if(!existing||existing.chapter!==chapterIndex) return false;
+ const P=globalThis.DawnProfiles;
+ let removed=false;
+ if(P&&typeof P.removeRaw==='function'&&typeof P.activeKey==='function')
+  removed=P.removeRaw(P.activeKey(STORY_CHECKPOINT_KEY));
+ if(!removed) save(STORY_CHECKPOINT_KEY,'');
+ return true;
+}
+function storyResumePoint(chapter,nextAct) {
+ const radius=.3;
+ for(let index=Math.min(nextAct-1,chapter.acts.length-1);index>=0;index--) {
+  const act=chapter.acts[index];
+  if(!act||!Array.isArray(act.point)) continue;
+  const x=Number(act.point[0]),y=Number(act.point[1]);
+  if(!Number.isFinite(x)||!Number.isFinite(y)||!fits(x,y,radius)) continue;
+  const height=floorAt(x,y);
+  if(!Number.isFinite(height)) continue;
+  let level=true;
+  for(const [dx,dy] of [[-radius,-radius],[radius,-radius],[-radius,radius],[radius,radius]])
+   if(Math.abs(floorAt(x+dx,y+dy)-height)>.62) {level=false;break;}
+  if(level) return {x,y,act:index};
+ }
+ return null;
+}
 let story=null,npcs=[],corpses=[],bloodMotes=[],bloodPools=[],tracers=[];
 let dialogueQueue=[],dialogueCurrent=null,modalActionFn=null;
 function cell(x,y) {return map[y]?.[x] ?? '#';}
@@ -466,18 +523,40 @@ function setMode(next) {
  }
  if(mode==='menu') syncMenu();
 }
+function storyStartLabel(index) {
+ const chapter=STORY_CHAPTERS[index];
+ if(!chapter) return '开始战役';
+ if(index<storyProgress) return '重玩本章 · '+chapter.code;
+ const checkpoint=storyCheckpointForChapter(index);
+ if(checkpoint) return '继续检查点 · '+chapter.code+' · 阶段 '+(checkpoint.act+1);
+ if(index>storyProgress) return '章节未解锁';
+ return '开始战役 · '+chapter.code;
+}
+const wideStoryMenu=matchMedia('(min-width: 1000px) and (min-height: 560px)');
+function syncStoryDock() {
+ const menu=$('menu'),panel=$('storyOptions'),dock=$('storyDock');
+ const campaign=playStyle==='story',docked=campaign&&wideStoryMenu.matches;
+ menu.classList.toggle('campaignMenu',campaign);
+ menu.classList.toggle('campaignDocked',docked);
+ dock.hidden=!docked;
+ if(docked&&panel.parentElement!==dock) dock.appendChild(panel);
+ else if(!docked&&panel.parentElement===dock) {
+  const utility=menu.querySelector('.utilityBar');
+  utility.parentElement.insertBefore(panel,utility);
+ }
+}
 function syncMenu() {
  const def=MAPS[selectedMap],storyMode=playStyle==='story',chapter=STORY_CHAPTERS[storyChapter];
+ syncStoryDock();
  $('survivalOptions').hidden=storyMode;
  $('storyOptions').hidden=!storyMode;
  $('styleSurvival').classList.toggle('active',!storyMode);
  $('styleStory').classList.toggle('active',storyMode);
  $('styleSurvival').setAttribute('aria-pressed',String(!storyMode));
  $('styleStory').setAttribute('aria-pressed',String(storyMode));
- $('start').innerHTML=storyMode?((storyProgress>0?'继续':'开始')+'战役 · '+chapter.code+' <span aria-hidden="true">↗</span>'):'进入隔离区 <span aria-hidden="true">↗</span>';
+ $('start').innerHTML=storyMode?(storyStartLabel(storyChapter)+' <span aria-hidden="true">↗</span>'):'进入隔离区 <span aria-hidden="true">↗</span>';
  $('menuKicker').textContent=storyMode?'剧情战役 / STORY CAMPAIGN · 三人小队':'单人生存 / ZOMBIE SURVIVAL';
- $('menuBlurb').textContent=storyMode?chapter.brief:def.blurb;
- if($('storyBrief')) $('storyBrief').textContent='破晓前最后三小时。五章连续探索线，每章 5–7 个检查点：确认地点、沿路线推进，把感染样本送到北岭大桥的撤离车队。';
+ $('menuBlurb').textContent=storyMode?'破晓前最后三小时。带着老秦、林夏和小七穿过封锁区，把感染样本送到北岭大桥的撤离车队。':def.blurb;
  $('sceneTagline').textContent=def.tagline;
  $('sectorTag').textContent=storyMode?(chapter.place+' / '+columns+' × '+rows):def.code+' / '+columns+' × '+rows;
  $('sectorName').textContent=storyMode?chapter.title:def.name;
@@ -597,16 +676,57 @@ function selectStoryChapter(index) {
  applyMap(STORY_CHAPTERS[index].map,true);
  tone(340,.1,'triangle',.05,500);
 }
+function storyChapterState(index) {
+ if(index<storyProgress) return {key:'cleared',label:'已通过'};
+ if(index>storyProgress) return {key:'locked',label:'未解锁'};
+ return storyCheckpointForChapter(index)?{key:'active',label:'进行中'}:{key:'ready',label:'待开始'};
+}
 function renderStoryOptions() {
  const list=$('chapterList');
  if(!list) return;
+ const active=document.activeElement;
+ const focusIndex=active&&list.contains(active)&&active.dataset.chapter!==undefined
+  ?Number(active.dataset.chapter):null;
+ const total=STORY_CHAPTERS.length;
  list.innerHTML=STORY_CHAPTERS.map((chapter,index)=>{
-  const unlocked=index<=storyProgress,cleared=index<storyProgress;
-  return '<button type="button" class="chapterChoice'+(index===storyChapter?' active':'')+(unlocked?'':' locked')+'" data-chapter="'+index+'" '+(unlocked?'':'disabled')+'><small>'+chapter.code+'</small>'+chapter.title+(cleared?' · 已通过':'')+'</button>';
+  const state=storyChapterState(index),unlocked=state.key!=='locked';
+  return '<button type="button" class="chapterChoice'+(index===storyChapter?' active':'')+(unlocked?'':' locked')+'" data-chapter="'+index+'" data-state="'+state.key+'" aria-pressed="'+String(index===storyChapter)+'" '+(unlocked?'':'disabled')+'><small>'+chapter.code+'</small><b>'+chapter.title+'</b><i>'+state.label+'</i></button>';
  }).join('');
  list.querySelectorAll('[data-chapter]').forEach(button=>button.onclick=()=>{
   if(mode==='menu') selectStoryChapter(Number(button.dataset.chapter));
  });
+ if(focusIndex!==null) {
+  const focused=list.querySelector('[data-chapter="'+focusIndex+'"]');
+  if(focused&&!focused.disabled) focused.focus({preventScroll:true});
+ }
+ const chapter=STORY_CHAPTERS[storyChapter];
+ if(!chapter) return;
+ const cleared=storyChapter<storyProgress;
+ const checkpoint=cleared?null:storyCheckpointForChapter(storyChapter);
+ const nextAct=cleared?chapter.acts.length:(checkpoint?checkpoint.act:0);
+ const state=storyChapterState(storyChapter);
+ $('storyTotalText').textContent=storyProgress+' / '+total+' 章';
+ $('storyTotalFill').style.width=(storyProgress/total*100)+'%';
+ $('storyChapterCount').textContent=String(total).padStart(2,'0');
+ $('storyChapterPlace').textContent=chapter.place;
+ $('storyChapterTitle').textContent=chapter.code+' · '+chapter.title;
+ $('storyChapterBrief').textContent=chapter.brief;
+ $('storyChapterProgress').textContent='已确认 '+nextAct+' / '+chapter.acts.length+' 阶段';
+ const stateTag=$('storyChapterState');
+ stateTag.textContent=state.label;
+ stateTag.dataset.state=state.key;
+ const stageList=$('storyStageList');
+ stageList.innerHTML=chapter.acts.map((act,index)=>{
+  const stageState=index<nextAct?'confirmed':(index===nextAct&&!cleared?'next':'later');
+  const stageLabel=stageState==='confirmed'?'已确认':stageState==='next'?'下一个':'之后';
+  return '<li class="stageItem '+stageState+'" '+(stageState==='next'?'aria-current="step"':'')+'><span class="stageIndex" aria-hidden="true">'+String(index+1).padStart(2,'0')+'</span><span class="stageName">'+act.label+'</span><span class="stageState">'+stageLabel+'</span></li>';
+ }).join('');
+ const restart=$('storyRestart');
+ if(restart) {
+  const canRestart=cleared||!!checkpoint;
+  restart.disabled=!canRestart;
+  restart.title=canRestart?('从「'+chapter.title+'」开头重新进入，不会降低已保存的检查点。'):'本章还没有可重玩的检查点。';
+ }
 }
 function selectMap(id) {
  if(!MAPS[id]||id===selectedMap) return;
@@ -829,19 +949,27 @@ function updateStoryNav(dt) {
   distance+=Math.hypot(nav.path[i+1].x-nav.path[i].x,nav.path[i+1].y-nav.path[i].y);
  story.navDistance=distance;
 }
-function startStory(index) {
+function startStory(index,options) {
+ const opts=options||{};
  storyChapter=clamp(index,0,STORY_CHAPTERS.length-1);
  const chapter=STORY_CHAPTERS[storyChapter];
  applyMap(chapter.map,true);
  reset();
- story={chapter:storyChapter,act:0,objective:null,spawned:0,pending:0,spawnTimer:1,aliveCap:6,
+ const checkpoint=opts.fromStart||storyChapter!==storyProgress?null:storyCheckpointForChapter(storyChapter);
+ const resume=checkpoint?storyResumePoint(chapter,checkpoint.act):null;
+ const startAct=resume?checkpoint.act:0;
+ if(resume) {player.x=resume.x;player.y=resume.y;resetPlayerVertical();}
+ story={chapter:storyChapter,act:startAct,objective:null,spawned:0,pending:0,spawnTimer:1,aliveCap:6,
   bossSpawned:false,hold:0,holdNeed:0,nav:null,navClock:0,navDistance:null,navGoal:null,navRecovered:false,
   barkClock:0,ended:false};
  wave=storyChapter*2+1;
  spawnSquad();
  activateAudio();startAmbience();setMode('play');lockAim();
- if(chapter.intro) for(const [who,line] of chapter.intro) say(who,line,4.2);
- setupStoryAct(0,true);
+ save('blackout-story-chapter',storyChapter);
+ if(resume) setNotice('检查点恢复 · 阶段 '+(startAct+1)+' / '+chapter.acts.length,2.8);
+ else if(checkpoint) setNotice('安全检查点不可用 · 从本章开头开始',3);
+ if(!resume&&chapter.intro) for(const [who,line] of chapter.intro) say(who,line,4.2);
+ setupStoryAct(startAct,true);
 }
 function spawnStoryBoss(point) {
  let x=point?point[0]:player.x,y=point?point[1]:player.y;
@@ -884,6 +1012,7 @@ function advanceStoryAct() {
  story.act++;
  tone(520,.2,'triangle',.1,780);
  if(story.act>=chapter.acts.length) {chapterComplete();return;}
+ saveStoryCheckpoint(story.chapter,story.act);
  setNotice((completed&&completed.kind==='boss'?'首领击倒 · ':'检查点确认 · ')+chapter.acts[story.act].label,2.4);
  setupStoryAct(story.act,false);
 }
@@ -891,6 +1020,7 @@ function chapterComplete() {
  const chapter=STORY_CHAPTERS[story.chapter];
  const finishedChapter=story.chapter,bonus=140+finishedChapter*90;
  story.ended=true;story=null;
+ clearStoryCheckpoint(finishedChapter);
  earn(bonus);
  storyProgress=Math.max(storyProgress,finishedChapter+1);
  save('blackout-story-progress',storyProgress);
@@ -2912,7 +3042,12 @@ function toggleMute() {
  if(!muted) {activateAudio();if(mode==='play') startAmbience();}
  else stopAmbience();
 }
+wideStoryMenu.addEventListener('change',syncStoryDock);
 $('start').onclick=start;
+$('storyRestart').onclick=()=>{
+ if(mode!=='menu'||storyChapter<0||storyChapter>storyProgress) return;
+ startStory(storyChapter,{fromStart:true});
+};
 for(const button of document.querySelectorAll('.mapChoice')) button.onclick=()=>{
  if(mode==='menu') selectMap(button.dataset.map);
 };

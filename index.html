@@ -8,7 +8,7 @@
 <title>破晓守望 · 北岭封锁区</title>
 <meta name="description" content="破晓守望：枪战与剧情双模式。剧情模式跟随三人小队穿越货运港、地铁站、地下隧道、医院与监狱五个战区，击倒感染者与首领。">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="css/game.css?v=20261130b">
+<link rel="stylesheet" href="css/game.css?v=20261130c">
 </head>
 <body>
 <canvas id="world" aria-label="第一人称战场"></canvas><div id="shade"></div><div id="effects"></div><div id="scope" aria-hidden="true"></div><div id="storageNotice" role="status" aria-live="assertive" hidden></div>
@@ -52,9 +52,35 @@
         </div>
       </div>
       <div class="storyPanel" id="storyOptions" hidden>
-        <p class="storyBrief" id="storyBrief">破晓前最后三小时。带着老秦、林夏和小七穿过封锁区，把感染样本送到北岭大桥的撤离车队。五个战区，三十一个连续检查点，一名叛变的主治医师，和一位不肯开门的典狱长。</p>
-        <div class="choiceCaption"><span>行动章节 / CHAPTER</span><span aria-hidden="true">05</span></div>
+        <div class="missionHead">
+          <div class="missionHeadText">
+            <p class="missionEyebrow">战役行动中心 / OPERATION HUB</p>
+            <p class="storyBrief" id="storyBrief">五章按顺序解锁。确认过的阶段会写入当前档案；可从检查点继续，也可从本章开头重玩。</p>
+          </div>
+          <div class="missionTotal" aria-label="战役总进度">
+            <span class="missionTotalLabel">总进度 / CAMPAIGN</span>
+            <b id="storyTotalText">0 / 5 章</b>
+            <span class="missionTrack" aria-hidden="true"><i id="storyTotalFill"></i></span>
+          </div>
+        </div>
+        <div class="choiceCaption"><span>行动章节 / CHAPTER</span><span id="storyChapterCount" aria-hidden="true">05</span></div>
         <div class="chapterList" id="chapterList" role="group" aria-label="选择章节"></div>
+        <div class="missionBody" role="region" aria-label="章节详情">
+          <section class="missionCard missionBriefCard" aria-labelledby="storyChapterTitle">
+            <div class="missionPlaceRow">
+              <span class="missionPlace mono" id="storyChapterPlace"></span>
+              <span class="missionState" id="storyChapterState"></span>
+            </div>
+            <h3 class="missionTitle" id="storyChapterTitle"></h3>
+            <p class="missionBriefText" id="storyChapterBrief"></p>
+            <div class="missionMeta"><span id="storyChapterProgress"></span><span aria-hidden="true">顺序推进</span></div>
+            <button type="button" class="subtle missionRestart" id="storyRestart">从本章开头重玩</button>
+          </section>
+          <section class="missionCard missionStageCard" aria-labelledby="storyStageTitle">
+            <div class="missionStageHead"><span id="storyStageTitle">行动阶段 / STAGES</span><span id="storyStageHint">按顺序确认</span></div>
+            <ol class="stageList" id="storyStageList" tabindex="0" aria-label="本章阶段列表"></ol>
+          </section>
+        </div>
       </div>
       <div class="utilityBar">
         <button type="button" class="utility" id="openArmory">军械库</button>
@@ -72,12 +98,13 @@
         <span class="sceneTopRule"></span>
         <span class="sceneView">战区预览</span>
       </div>
+      <div id="storyDock" hidden></div>
       <div class="sceneWindow" aria-hidden="true"><span class="sceneHorizon"></span><span class="sceneCross"></span></div>
       <div class="sceneInfo">
         <p class="sceneEyebrow mono">当前战区 / ACTIVE SECTOR</p>
         <div class="mapTag"><small class="mono" id="sectorTag">SECTOR 07 / 75 × 75</small><b id="sectorName">雨夜货运港</b></div>
         <p class="sceneTagline" id="sceneTagline">雨夜 · 集装箱码头</p>
-        <div class="sceneFoot"><span>实时渲染 / REAL-TIME</span><span class="buildTag">V3.5.1 · 11-30</span></div>
+        <div class="sceneFoot"><span>实时渲染 / REAL-TIME</span><span class="buildTag">V3.6 · 11-30</span></div>
       </div>
     </aside>
   </div>
@@ -203,12 +230,12 @@
  </section>
 </dialog>
 <script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/"}}</script>
-<script src="js/core.js?v=20261130b"></script>
-<script src="js/data.js?v=20261130b"></script>
-<script src="js/profiles.js?v=20261130b"></script>
-<script src="js/game.js?v=20261130b"></script>
-<script src="js/render.js?v=20261130b"></script>
-<script src="js/main.js?v=20261130b"></script>
-<script type="module" src="js/character-models.js?v=20261130b"></script>
-<script type="module" src="js/cloud-ui.js?v=20261130b"></script>
+<script src="js/core.js?v=20261130c"></script>
+<script src="js/data.js?v=20261130c"></script>
+<script src="js/profiles.js?v=20261130c"></script>
+<script src="js/game.js?v=20261130c"></script>
+<script src="js/render.js?v=20261130c"></script>
+<script src="js/main.js?v=20261130c"></script>
+<script type="module" src="js/character-models.js?v=20261130c"></script>
+<script type="module" src="js/cloud-ui.js?v=20261130c"></script>
 </body></html>
