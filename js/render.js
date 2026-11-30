@@ -657,25 +657,36 @@ function makeYardRenderer() {
  const atmosphere=`
  uniform vec2 uCamera;
  uniform float uEye;
- uniform float uTime,uFlash;
+ uniform float uTime,uFlash,uStyle;
  uniform vec4 uLights[12];
  uniform vec3 uFog,uAmbient;
  vec3 illum(vec3 p,vec3 n) {
    float up=clamp(n.y*.5+.5,0.,1.);
+   float sSubway=1.-step(.5,abs(uStyle-1.));
+   float sTunnel=1.-step(.5,abs(uStyle-2.));
+   float sHospital=1.-step(.5,abs(uStyle-3.));
+   float sPrison=1.-step(.5,abs(uStyle-4.));
    vec3 ambient=uAmbient*(.94+.07*up)+max(0.,dot(n,normalize(vec3(-.4,.8,-.25))))*vec3(.13,.17,.185);
    /* Warm bounce from the wet ground and a cool fill on vertical faces keep
       near walls from reading as flat grey in the fog. */
    ambient+=vec3(.050,.045,.034)*max(0.,dot(n,vec3(0.,-1.,0.)));
    ambient+=vec3(.020,.030,.038)*(1.-up);
+   ambient*=1.0+.10*sTunnel+.05*sHospital;
+   ambient+=vec3(.012,.014,.016)*(sHospital+sPrison*.6);
+   /* Fluorescent areas get a neutral, slightly desaturated tube colour so the
+      scene does not turn cyan; sodium areas keep a warm but softer palette. */
+   float warmMix=.78*sSubway+.62*sHospital+.24*sPrison;
+   vec3 warmColor=mix(vec3(1.56,.74,.34),vec3(1.22,.98,.80),warmMix);
+   vec3 coolColor=mix(vec3(.44,.88,1.03),vec3(.70,.82,.84),clamp(warmMix+sPrison*.12,0.,1.));
    for(int i=0;i<12;i++) {
      vec4 l=uLights[i];
      vec3 d=vec3(l.x,l.z,l.y)-p;
      float d2=dot(d,d);
      float facing=max(.23,dot(n,normalize(d)));
-     float power=abs(l.w)*facing/(.94+d2*.40);
-     vec3 lightColor=l.w>0.?vec3(1.63,.72,.29):vec3(.29,1.03,1.30);
+     float power=abs(l.w)*facing/(1.02+d2*.40);
+     vec3 lightColor=l.w>0.?warmColor:coolColor;
      float prox=1./(1.+d2*.10);
-     lightColor=mix(lightColor,lightColor*vec3(1.05,1.0,.92),prox*.55);
+     lightColor=mix(lightColor,lightColor*vec3(1.03,1.0,.94),prox*.50);
      ambient+=power*lightColor;
    }
    float closeDist=distance(p.xz,uCamera);
@@ -683,12 +694,21 @@ function makeYardRenderer() {
  }
  vec3 fog(vec3 finalColor,vec3 p) {
    float d=distance(p.xz,uCamera);
-   float mist=exp(-max(0.,p.y)*.34);
-   float fade=1.-exp(-d*(.021+.017*mist));
+   float sYard=1.-step(.5,abs(uStyle));
+   float sTunnel=1.-step(.5,abs(uStyle-2.));
+   float sHospital=1.-step(.5,abs(uStyle-3.));
+   float sPrison=1.-step(.5,abs(uStyle-4.));
+   float mist=exp(-max(0.,p.y)*(.32+.20*sYard));
+   float density=.0165;
+   density=mix(density,.0215,sYard);
+   density=mix(density,.0255,sTunnel);
+   density=mix(density,.0125,sHospital);
+   density=mix(density,.0145,sPrison);
+   float fade=1.-exp(-d*density*(1.+mist*.9));
    float aerial=smoothstep(7.,30.,d);
    float lum=dot(finalColor,vec3(.24,.64,.12));
-   finalColor=mix(finalColor,vec3(lum)*vec3(.95,1.0,1.025),aerial*.14);
-   return mix(finalColor,uFog,clamp(fade*.90,0.,.93));
+   finalColor=mix(finalColor,vec3(lum)*vec3(.95,1.0,1.025),aerial*.12);
+   return mix(finalColor,uFog,clamp(fade*.92,0.,.94));
  }`;
  const sceneFragment=`precision highp float;
  varying vec3 vPosition,vNormal,vColor;
@@ -700,56 +720,222 @@ function makeYardRenderer() {
    return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+1.),f.x),f.y);
  }
  float lightness(vec3 c) {return dot(c,vec3(.24,.64,.12));}
+ float seamLine(float q,float width) {
+   float f=abs(fract(q)-.5)*2.;
+   return smoothstep(1.-width,1.,f);
+ }
+ float gridLine(vec2 q,float width) {
+   vec2 f=abs(fract(q)-.5)*2.;
+   return smoothstep(1.-width,1.,max(f.x,f.y));
+ }
  void main() {
    vec3 p=vPosition,n=normalize(vNormal),c=vColor;
    vec2 uv=abs(n.y)>.5?p.xz:vec2(abs(n.x)>.5?p.z:p.x,p.y);
    vec3 v=normalize(vec3(uCamera.x,uEye,uCamera.y)-p);
    float grain=hash(floor(uv*88.))-.5,macro=noise(uv*.79);
    float mat=vMaterial;
+   float style=uStyle;
+   float sYard=1.-step(.5,abs(style));
+   float sSubway=1.-step(.5,abs(style-1.));
+   float sTunnel=1.-step(.5,abs(style-2.));
+   float sHospital=1.-step(.5,abs(style-3.));
+   float sPrison=1.-step(.5,abs(style-4.));
+   float stain=1.-smoothstep(.10,.18,lightness(vColor));
    vec3 specular=vec3(0.);
    if(mat<.5) {
-     vec3 tex=texture2D(uGround,uv*.39).rgb;
-     vec2 tile=abs(fract(uv*.33)-.5);
-     float seam=smoothstep(.490,.498,max(tile.x,tile.y));
-     float wet=smoothstep(.42,.63,noise(uv*.72)*.74+noise(uv*2.85)*.26);
-     c*=.64+lightness(tex)*1.22-seam*.22;
-     c+=vec3(.061,.048,.038)*(tex-lightness(tex));
-     c=mix(c,c*.68,wet);
-     float ripple=sin(uv.x*15.2+uv.y*11.35+uTime*4.1)*sin(uv.y*17.3-uTime*2.9)*.011;
+     /* Ground: one material id, five surfaces. The old wet asphalt response is
+        kept for the harbour; dry interiors lose the mirror-like sheen but keep
+        wet contact around puddles and blood decals. */
+     vec3 tex=vec3(.5);
+     float tl=0.,wetBase=0.;
+     if(sYard>.5) {
+       tex=texture2D(uGround,uv*.37).rgb;tl=lightness(tex);
+       float patch=noise(uv*.31);
+       float seam=gridLine(uv/3.,.045);
+       c*=.66+tl*1.18-seam*.22;
+       c+=vec3(.060,.048,.038)*(tex-tl);
+       c*=1.-.085*smoothstep(.56,.82,patch);
+       wetBase=.52+.36*smoothstep(.38,.68,noise(uv*.71)*.72+noise(uv*2.9)*.28);
+     } else if(sSubway>.5) {
+       tex=texture2D(uConcrete,vec2(uv.x*.46,1.-uv.y*.47)).rgb;tl=lightness(tex);
+       vec2 tile=uv/.62;
+       float seam=gridLine(tile,.075);
+       float tone=hash(floor(tile)+.37)-.5;
+       float speck=hash(floor(uv*260.))-.5;
+       c*=.84+tl*.38+tone*.055-seam*.22+speck*.035;
+       c+=.075*(tex-tl);
+       float scuff=smoothstep(.66,.90,noise(vec2(uv.x*1.7,uv.y*8.5)));
+       c*=1.-scuff*.085;
+       float patch=noise(uv*.43);
+       c*=1.-.055*smoothstep(.58,.82,patch);
+       wetBase=.10+.20*smoothstep(.55,.80,patch);
+     } else if(sTunnel>.5) {
+       tex=texture2D(uConcrete,vec2(uv.x*.40,1.-uv.y*.42)).rgb;tl=lightness(tex);
+       float seam=gridLine(uv/2.6,.035);
+       float damp=smoothstep(.34,.76,noise(vec2(uv.x*.60,uv.y*.33)));
+       float crack=smoothstep(.79,.93,noise(vec2(uv.x*3.1,uv.y*8.3))+noise(uv*.7)*.22);
+       c*=.78+tl*.52-seam*.19-damp*.10;
+       c+=.10*(tex-tl);
+       c*=1.-.10*crack;
+       c*=1.-.06*smoothstep(.62,.84,noise(uv*.27));
+       wetBase=.18+.30*damp;
+     } else if(sHospital>.5) {
+       tex=texture2D(uGround,uv*.44).rgb;tl=lightness(tex);
+       float seam=gridLine(uv/1.2,.022);
+       float scuff=noise(vec2(uv.x*2.4,uv.y*12.5));
+       float grime=smoothstep(.58,.86,noise(uv*.37));
+       c*=.86+tl*.34-seam*.13;
+       c+=.055*(tex-tl);
+       c*=1.-.07*smoothstep(.70,.92,scuff)-.05*grime;
+       wetBase=.045+.09*smoothstep(.52,.80,noise(uv*.51));
+     } else if(sPrison>.5) {
+       tex=texture2D(uConcrete,vec2(uv.x*.38,1.-uv.y*.40)).rgb;tl=lightness(tex);
+       float seam=gridLine(uv/2.4,.030);
+       float patch=noise(uv*.27);
+       c*=.80+tl*.48-seam*.20;
+       c+=.09*(tex-tl);
+       c*=1.-.12*smoothstep(.60,.86,patch);
+       c*=1.-.05*smoothstep(.70,.90,noise(vec2(uv.x*2.6,uv.y*9.)));
+       wetBase=.02+.05*patch;
+     } else {
+       tex=texture2D(uGround,uv*.39).rgb;tl=lightness(tex);
+       c*=.64+tl*1.22;
+       c+=vec3(.061,.048,.038)*(tex-tl);
+       wetBase=.30;
+     }
+     float wet=clamp(wetBase+stain*.95,0.,1.);
+     float ripple=sin(uv.x*15.2+uv.y*11.35+uTime*4.1)*sin(uv.y*17.3-uTime*2.9)*(.005+.007*sYard);
      vec3 reflectedNormal=normalize(vec3(ripple,1.,ripple*.76));
-     for(int i=0;i<12;i++) {
-       vec4 l=uLights[i];
-       vec3 d=vec3(l.x,l.z,l.y)-p;
-       vec3 ldir=normalize(d),h=normalize(ldir+v);
-       float sharp=pow(max(0.,dot(h,reflectedNormal)),mix(18.,52.,wet));
-       float beam=exp(-abs(d.x)*1.2-abs(d.z)*.33);
-       float glint=clamp(sharp*(.06+wet*.43)/(1.+dot(d,d)*.05)+beam*(.009+.023*wet),0.,.72);
-       specular+=glint*abs(l.w)*(l.w>0.?vec3(.94,.49,.21):vec3(.23,.64,.80));
+     if(wet>.10) {
+       for(int i=0;i<12;i++) {
+         vec4 l=uLights[i];
+         vec3 d=vec3(l.x,l.z,l.y)-p;
+         vec3 ldir=normalize(d),h=normalize(ldir+v);
+         float sharp=pow(max(0.,dot(h,reflectedNormal)),mix(20.,52.,wet));
+         float beam=exp(-abs(d.x)*1.2-abs(d.z)*.33);
+         float glint=clamp(sharp*(.04+wet*.40)/(1.+dot(d,d)*.05)+beam*(.006+.020*wet),0.,.68);
+         glint*=mix(.52,1.,sYard);
+         specular+=glint*abs(l.w)*(l.w>0.?vec3(.94,.49,.21):vec3(.26,.62,.78));
+       }
      }
    } else if(mat<1.5) {
-     vec3 tex=texture2D(uConcrete,vec2(uv.x*.43,1.-uv.y*.45)).rgb;
-     float streak=noise(vec2(uv.x*11.5,uv.y*.62));
-     float damp=smoothstep(.34,.72,streak)*exp(-p.y*.49);
-     c*=1.0+lightness(tex)*.93-.29*damp-.13*(1.-macro);
-     c+=.16*(tex-lightness(tex));
+     /* Concrete: ceiling slabs, wall ledges and five different wall finishes. */
+     float wallGloss=0.;
+     if(n.y>.5) {
+       vec3 tex=texture2D(uConcrete,uv*.55).rgb;
+       float tl=lightness(tex);
+       c*=.60+tl*.65+grain*.03;
+       c+=.05*(tex-tl);
+       c*=1.-.08*smoothstep(.60,.86,noise(uv*.9));
+     } else if(n.y<-.5) {
+       vec3 tex=texture2D(uConcrete,vec2(uv.x*.27,1.-uv.y*.27)).rgb;
+       float tl=lightness(tex);
+       c*=.64+tl*.66;
+       c+=.05*(tex-tl);
+       c*=1.0+.14*sHospital+.04*sSubway;
+       float panel=0.;
+       if(sSubway>.5||sHospital>.5) panel=gridLine(uv/2.2,.018);
+       c*=1.-panel*.10;
+       float leak=smoothstep(.62,.88,noise(vec2(uv.x*.33,uv.y*.57)));
+       c*=1.-leak*(.10+.10*sTunnel);
+       c+=vec3(.02)*smoothstep(.66,.90,noise(uv*1.7))*(sTunnel+sYard);
+     } else if(sSubway>.5) {
+       vec3 tex=texture2D(uConcrete,vec2(uv.x*.44,1.-uv.y*.46)).rgb;
+       float tl=lightness(tex);
+       float band=1.-smoothstep(2.04,2.16,uv.y);
+       vec2 tq=vec2(uv.x/.58,uv.y/.30);
+       float grout=gridLine(tq,.055);
+       float tone=hash(floor(tq)+3.7)-.5;
+       vec3 tileColor=c*.80+vec3(.105,.100,.082);
+       tileColor*=.88+tone*.14-grout*.20;
+       tileColor+=.055*(tex-tl);
+       float scuff=smoothstep(.64,.90,noise(vec2(uv.x*2.4,uv.y*8.2)))*(1.-smoothstep(.2,1.6,uv.y));
+       tileColor*=1.-scuff*.14;
+       vec3 upper=c*(.86+tl*.48)+.08*(tex-tl);
+       float drip=smoothstep(.55,.85,noise(vec2(uv.x*3.4,uv.y*.27)))*smoothstep(.4,2.8,uv.y);
+       upper*=1.-drip*.16;
+       c=mix(upper,tileColor,band);
+       c*=mix(.70,1.,smoothstep(0.,.38,uv.y));
+       c*=1.-.08*smoothstep(.62,.90,noise(vec2(uv.x*6.2,uv.y*1.3)))*(1.-smoothstep(0.,1.1,uv.y));
+       wallGloss=.35*band;
+     } else if(sHospital>.5) {
+       vec3 tex=texture2D(uConcrete,vec2(uv.x*.46,1.-uv.y*.47)).rgb;
+       float tl=lightness(tex);
+       float band=1.-smoothstep(1.16,1.30,uv.y);
+       vec2 tq=vec2(uv.x/.40,uv.y/.40);
+       float grout=gridLine(tq,.045);
+       float tone=hash(floor(tq)+9.1)-.5;
+       vec3 tileColor=c*.95+vec3(.115,.115,.100);
+       tileColor*=.90+tone*.10-grout*.18;
+       tileColor+=.04*(tex-tl);
+       vec3 upper=c*(.98+tl*.24)+.05*(tex-tl);
+       float stainBand=smoothstep(.30,.72,noise(vec2(uv.x*1.9,uv.y*.63)+noise(uv*3.1)*.4));
+       upper*=1.-stainBand*.13;
+       float hand=smoothstep(.72,.86,uv.y)*(1.-smoothstep(1.02,1.18,uv.y));
+       upper*=1.-hand*.10*smoothstep(.50,.85,noise(vec2(uv.x*5.3,uv.y*2.1)));
+       c=mix(upper,tileColor,band);
+       c*=mix(.78,1.,smoothstep(0.,.35,uv.y));
+       wallGloss=.30*band;
+     } else if(sTunnel>.5) {
+       vec3 tex=texture2D(uConcrete,vec2(uv.x*.35,1.-uv.y*.38)).rgb;
+       float tl=lightness(tex);
+       float hseam=seamLine(uv.y/.62,.045);
+       float vjoint=seamLine(uv.x/2.4,.035);
+       float damp=smoothstep(.28,.78,noise(vec2(uv.x*.50,uv.y*.30)))*(1.-smoothstep(.4,2.4,uv.y));
+       float streak=smoothstep(.58,.86,noise(vec2(uv.x*7.3,uv.y*.35)));
+       c*=.80+tl*.58-hseam*.13-vjoint*.10-damp*.13;
+       c+=.12*(tex-tl);
+       c*=1.-.10*streak;
+       c*=mix(.66,1.,smoothstep(0.,.55,uv.y));
+       c+=vec3(.020,.020,.016)*smoothstep(.66,.85,noise(vec2(uv.x*2.8,uv.y*3.3)))*(1.-smoothstep(0.,2.0,uv.y));
+     } else if(sPrison>.5) {
+       vec3 tex=texture2D(uConcrete,vec2(uv.x*.42,1.-uv.y*.44)).rgb;
+       float tl=lightness(tex);
+       vec2 bq=vec2(uv.x/.50,uv.y/.25);
+       bq.x+=step(.5,fract(bq.y))*.5;
+       float mortar=gridLine(bq,.05);
+       float chip=smoothstep(.60,.80,noise(vec2(uv.x*4.2,uv.y*5.1)));
+       vec3 paint=c*(.84+tl*.42);
+       paint*=.90+(hash(floor(bq)+4.1)-.5)*.08-mortar*.16;
+       paint=mix(paint,vec3(.20,.205,.20)*(.70+tl*.50),chip*.42);
+       float scuff=smoothstep(.66,.90,noise(vec2(uv.x*2.8,uv.y*3.7)))*(1.-smoothstep(.15,1.5,uv.y));
+       paint*=1.-scuff*.16;
+       paint*=mix(.62,1.,smoothstep(0.,.55,uv.y));
+       c=paint;
+     } else {
+       vec3 tex=texture2D(uConcrete,vec2(uv.x*.41,1.-uv.y*.44)).rgb;
+       float tl=lightness(tex);
+       float streak=noise(vec2(uv.x*11.5,uv.y*.62));
+       float damp=smoothstep(.34,.72,streak)*exp(-p.y*.49);
+       float seam=seamLine(uv.x/4.,.018);
+       c*=1.0+tl*.85-.29*damp-.12*(1.-macro)-seam*.08;
+       c+=.15*(tex-tl);
+       c*=mix(.72,1.,smoothstep(0.,.45,uv.y));
+     }
+     if(wallGloss>0.) specular+=pow(max(0.,dot(n,v)),22.)*wallGloss*.07;
    } else if(mat<2.5) {
      vec3 tex=texture2D(uMetal,vec2(uv.x*.55,1.-uv.y*.53)).rgb;
      float rib=sin(uv.x*32.5);
-     float rust=smoothstep(.38,.80,noise(vec2(uv.x*5.4,uv.y*.78))*.68+(1.-lightness(tex))*.32);
-     c*=.63+.14*rib+lightness(tex)*.83+grain*.036;
-     c=mix(c,vec3(.36,.187,.100)*(lightness(tex)+.59),rust*.77);
+     float tlm=lightness(tex);
+     float rust=smoothstep(.38,.80,noise(vec2(uv.x*5.4,uv.y*.78))*.68+(1.-tlm)*.32);
+     float rustAmount=.85*sYard+.55*sTunnel+.28*sPrison+.18*sSubway+.10*sHospital;
+     c*=.63+.14*rib+tlm*.83+grain*.036;
+     c=mix(c,vec3(.36,.187,.100)*(tlm+.59),rust*rustAmount);
      specular+=pow(max(0.,dot(n,v)),6.)*.025*(1.-rust);
+     c*=mix(.72,1.,smoothstep(0.,.50,p.y));
    } else if(mat<3.5) {
      vec3 tex=texture2D(uWood,vec2(uv.y*.66,uv.x*.54)).rgb;
      float board=smoothstep(.94,.99,fract(uv.y*5.17));
      c*=(.46+lightness(tex)*1.43)-board*.35;
      c+=.16*(tex-lightness(tex));
+     c*=mix(.74,1.,smoothstep(0.,.38,p.y));
    } else if(mat<4.5) {
      float wear=smoothstep(.59,.85,noise(uv*15.)*.7+grain*.31+.16);
      float pattern=step(.5,fract((uv.x+uv.y)*3.6));
      c=mix(c*.18,c,pattern)*(1.-.68*wear);
    } else if(mat>5.5 && mat<6.5) {
-     gl_FragColor=vec4(fog(c,p),1.);return;
+     float lampTint=.93+.02*sHospital+.01*sSubway;
+     gl_FragColor=vec4(fog(c*lampTint,p),1.);return;
    } else if(mat<7.5) {
      float folds=noise(vec2(uv.x*2.4,uv.y*7.0))*noise(vec2(uv.y*3.1,uv.x*1.3));
      float hem=smoothstep(.93,1.0,fract(uv.y*4.2));
@@ -759,6 +945,7 @@ function makeYardRenderer() {
      c*=.86+grain*.14+macro*.25;
    }
    vec3 color=c*illum(p,n)+specular;
+   color=color/(1.+.06*max(color-1.,vec3(0.)));
    gl_FragColor=vec4(fog(color,p),1.);
  }`;
  const spriteVertex=vertexView+`
@@ -792,10 +979,194 @@ function makeYardRenderer() {
   const p=gl.createProgram();gl.attachShader(p,shader(gl.VERTEX_SHADER,v));gl.attachShader(p,shader(gl.FRAGMENT_SHADER,f));gl.linkProgram(p);
   if(!gl.getProgramParameter(p,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
   const uniforms={};
-  for(const name of ['uCamera','uForward','uScale','uPitch','uEye','uTime','uFlash','uLights[0]','uType','uFog','uAmbient']) uniforms[name]=gl.getUniformLocation(p,name);
+  for(const name of ['uCamera','uForward','uScale','uPitch','uEye','uTime','uFlash','uStyle','uLights[0]','uType','uFog','uAmbient']) uniforms[name]=gl.getUniformLocation(p,name);
   return {p,uniforms};
  }
  const scene=program(sceneVertex,sceneFragment),spritesProgram=program(spriteVertex,spriteFragment);
+
+ /* ---- world-space ground stains ----------------------------------------
+    One shared quad per walkable tile the stain overlaps. UVs come from the
+    world-space offset to the pool centre, so a stain split by a tile seam
+    stays continuous. Fragments outside the pool radius are discarded, and
+    the scene depth buffer hides anything behind walls, props or a raised
+    step. The texture is a restrained, abstract dark damp patch. */
+ const decalVertex=vertexView+`
+ attribute vec2 aLocal;
+ attribute float aAlpha;
+ varying vec3 vPosition;
+ varying vec2 vLocal;
+ varying float vAlpha;
+ void main() {
+   vPosition=aPosition;
+   vLocal=aLocal;
+   vAlpha=aAlpha;
+   gl_Position=view(aPosition);
+ }`;
+ const decalFragment=`precision highp float;
+ varying vec3 vPosition;
+ varying vec2 vLocal;
+ varying float vAlpha;
+ uniform sampler2D uDecalTex;`+atmosphere+`
+ void main() {
+   float radius=length(vLocal);
+   if(radius>1.) discard;
+   vec4 tex=texture2D(uDecalTex,vLocal*.5+.5);
+   float edge=1.-smoothstep(.70,1.,radius);
+   float alpha=tex.a*edge*vAlpha;
+   if(alpha<.004) discard;
+   vec3 color=fog(tex.rgb,vPosition);
+   gl_FragColor=vec4(color*alpha,alpha);
+ }`;
+ const decalImage=document.createElement('canvas');
+ decalImage.width=decalImage.height=64;
+ {
+  const paint=decalImage.getContext('2d'),random=rng(9137);
+  const stain=paint.createRadialGradient(32,32,1.5,32,32,31.5);
+  stain.addColorStop(0,'rgba(34,17,15,.80)');
+  stain.addColorStop(.42,'rgba(40,19,16,.58)');
+  stain.addColorStop(.76,'rgba(47,25,21,.22)');
+  stain.addColorStop(1,'rgba(47,25,21,0)');
+  paint.fillStyle=stain;paint.fillRect(0,0,64,64);
+  for(let i=0;i<24;i++) {
+   const angle=random()*TAU,reach=Math.sqrt(random())*29;
+   paint.fillStyle='rgba(24,13,11,'+(.05+random()*.09)+')';
+   paint.beginPath();
+   paint.arc(32+Math.cos(angle)*reach,32+Math.sin(angle)*reach,.6+random()*1.7,0,TAU);
+   paint.fill();
+  }
+ }
+ const decalProgram=program(decalVertex,decalFragment);
+ decalProgram.uniforms.uDecalTex=gl.getUniformLocation(decalProgram.p,'uDecalTex');
+ const decalBuffer=gl.createBuffer();
+ let decalVertices=new Float32Array(16384);
+
+ /* ---- depth-tested airborne motes --------------------------------------
+    Round points use the same depth buffer as the scene, so they disappear
+    behind walls instead of being painted over them. */
+ const moteVertex=vertexView+`
+ attribute float aSize;
+ attribute float aAlpha;
+ uniform float uPointScale;
+ varying float vAlpha;
+ void main() {
+   vAlpha=aAlpha;
+   gl_Position=view(aPosition);
+   float forward=max(gl_Position.w,.12);
+   gl_PointSize=clamp(uPointScale*aSize/forward,2.,10.5);
+ }`;
+ const moteFragment=`precision mediump float;
+ varying float vAlpha;
+ void main() {
+   vec2 d=gl_PointCoord-.5;
+   float r=length(d);
+   if(r>.5) discard;
+   float edge=1.-smoothstep(.22,.5,r);
+   float alpha=vAlpha*edge;
+   gl_FragColor=vec4(vec3(.34,.05,.04)*alpha,alpha);
+ }`;
+ const moteProgram=program(moteVertex,moteFragment);
+ moteProgram.uniforms.uPointScale=gl.getUniformLocation(moteProgram.p,'uPointScale');
+ const moteBuffer=gl.createBuffer();
+ let moteVertices=new Float32Array(460*5);
+ function growVertices(array,needed) {
+  if(needed<=array.length) return array;
+  let size=array.length||64;
+  while(size<needed) size*=2;
+  const grown=new Float32Array(size);grown.set(array);return grown;
+ }
+ const BLOOD_DECAL_LIFT=.014;
+ function drawBloodEffects(view,dx,dy,look,effects) {
+  const pools=effects&&Array.isArray(effects.pools)?effects.pools:[];
+  const motes=effects&&Array.isArray(effects.motes)?effects.motes:[];
+  if(!pools.length&&!motes.length) return;
+  const mapId=effects.mapId;
+  gl.viewport(0,0,W.width,W.height);
+  gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.disable(gl.CULL_FACE);
+  gl.disable(gl.BLEND);gl.depthMask(true);
+  bloodDebug.decalPools=0;bloodDebug.decalQuads=0;bloodDebug.decalSolid=0;bloodDebug.decalStep=0;
+  bloodDebug.motesDrawn=0;
+  let decalFloats=0;
+  for(const pool of pools) {
+   if(!pool||!(pool.life>0)) continue;
+   if(pool.map&&mapId&&pool.map!==mapId) continue;
+   const size=Math.max(.05,Number(pool.size)||.4);
+   const audit=bloodDecalScan(pool,{columns,rows});
+   bloodDebug.decalPools++;
+   bloodDebug.decalSolid+=audit.skippedSolid;
+   bloodDebug.decalStep+=audit.skippedStep;
+   const alpha=clamp(pool.life/6,0,.55);
+   if(alpha<=0) continue;
+   for(const cell of audit.cells) {
+    const y=cell.h+BLOOD_DECAL_LIFT;
+    const ax=(cell.x0-pool.x)/size,az=(cell.z0-pool.y)/size;
+    const bx=(cell.x1-pool.x)/size,bz=(cell.z1-pool.y)/size;
+    decalVertices=growVertices(decalVertices,decalFloats+36);
+    const push=(x,z,lx,lz)=>{decalVertices[decalFloats++]=x;decalVertices[decalFloats++]=y;
+     decalVertices[decalFloats++]=z;decalVertices[decalFloats++]=lx;
+     decalVertices[decalFloats++]=lz;decalVertices[decalFloats++]=alpha;};
+    push(cell.x0,cell.z0,ax,az);
+    push(cell.x1,cell.z0,bx,az);
+    push(cell.x1,cell.z1,bx,bz);
+    push(cell.x0,cell.z0,ax,az);
+    push(cell.x1,cell.z1,bx,bz);
+    push(cell.x0,cell.z1,ax,bz);
+   }
+  }
+  const decalVertexCount=decalFloats/6;
+  bloodDebug.decalQuads=decalVertexCount/6;
+  if(decalVertexCount>0) {
+   sceneUniforms(decalProgram,view,dx,dy,look);
+   gl.uniform1i(decalProgram.uniforms.uDecalTex,0);
+   gl.activeTexture(gl.TEXTURE0);
+   gl.bindTexture(gl.TEXTURE_2D,imageTexture(decalImage));
+   gl.bindBuffer(gl.ARRAY_BUFFER,decalBuffer);
+   gl.bufferData(gl.ARRAY_BUFFER,decalVertices.subarray(0,decalFloats),gl.DYNAMIC_DRAW);
+   const attrs=[bind(decalProgram,'aPosition',3,24,0),
+    bind(decalProgram,'aLocal',2,24,12),
+    bind(decalProgram,'aAlpha',1,24,20)];
+   gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
+   gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(-1,-2);
+   gl.drawArrays(gl.TRIANGLES,0,decalVertexCount);
+   gl.disable(gl.POLYGON_OFFSET_FILL);
+   gl.depthMask(true);gl.disable(gl.BLEND);
+   attrs.forEach(index=>gl.disableVertexAttribArray(index));
+  }
+  let moteCount=0;
+  if(motes.length) {
+   for(const drop of motes) {
+    if(!drop||!(drop.life>0)) continue;
+    if(drop.map&&mapId&&drop.map!==mapId) continue;
+    const ax=drop.x-view.x,az=drop.y-view.y,forward=ax*dx+az*dy;
+    if(forward<.3) continue;
+    moteVertices=growVertices(moteVertices,(moteCount+1)*5);
+    const alpha=clamp(drop.life*1.7,0,.9);
+    if(alpha<=0) continue;
+    moteVertices[moteCount*5]=drop.x;
+    moteVertices[moteCount*5+1]=drop.z;
+    moteVertices[moteCount*5+2]=drop.y;
+    moteVertices[moteCount*5+3]=drop.size;
+    moteVertices[moteCount*5+4]=alpha;
+    moteCount++;
+   }
+  }
+  bloodDebug.motesDrawn=moteCount;
+  if(moteCount>0) {
+   sceneUniforms(moteProgram,view,dx,dy,look);
+   gl.uniform1f(moteProgram.uniforms.uPointScale,focal*2);
+   gl.bindBuffer(gl.ARRAY_BUFFER,moteBuffer);
+   gl.bufferData(gl.ARRAY_BUFFER,moteVertices.subarray(0,moteCount*5),gl.DYNAMIC_DRAW);
+   const attrs=[bind(moteProgram,'aPosition',3,20,0),
+    bind(moteProgram,'aSize',1,20,12),
+    bind(moteProgram,'aAlpha',1,20,16)];
+   gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
+   gl.drawArrays(gl.POINTS,0,moteCount);
+   gl.depthMask(true);gl.disable(gl.BLEND);
+   attrs.forEach(index=>gl.disableVertexAttribArray(index));
+  }
+  gl.activeTexture(gl.TEXTURE0);
+  gl.depthMask(true);gl.disable(gl.BLEND);
+ }
+ const styleIds={yard:0,subway:1,tunnel:2,hospital:3,prison:4};
  const photoTextures=[];
  let loadedPhotos=0;
  function proceduralPhotoTile(name) {
@@ -887,6 +1258,75 @@ function makeYardRenderer() {
  function part(x,z,len,wid,y,h,dir,mat,color) {
   const w=dir?wid:len, d=dir?len:wid;
   box(x-w/2,y,z-d/2,w,h,d,mat,color);
+ }
+
+ /* Flush wall runs: each exposed face is emitted once per contiguous run so the
+    trims cost a few dozen long boxes instead of one box per wall tile. They sit
+    inside the already solid wall footprint and never affect collision. */
+ function wallRuns(cb) {
+  const isWall=(x,y)=>{const t=cell(x,y);return t==='#'||t==='M';};
+  for(let y=1;y<rows;y++) for(let x=0;x<columns;x++) {
+   if(!isWall(x,y)||solid(x,y-1)) continue;
+   if(x>0&&isWall(x-1,y)&&!solid(x-1,y-1)) continue;
+   let x1=x;
+   while(x1+1<columns&&isWall(x1+1,y)&&!solid(x1+1,y-1)) x1++;
+   cb('n',x,x1,y);
+  }
+  for(let y=0;y<rows-1;y++) for(let x=0;x<columns;x++) {
+   if(!isWall(x,y)||solid(x,y+1)) continue;
+   if(x>0&&isWall(x-1,y)&&!solid(x-1,y+1)) continue;
+   let x1=x;
+   while(x1+1<columns&&isWall(x1+1,y)&&!solid(x1+1,y+1)) x1++;
+   cb('s',x,x1,y);
+  }
+  for(let x=1;x<columns;x++) for(let y=0;y<rows;y++) {
+   if(!isWall(x,y)||solid(x-1,y)) continue;
+   if(y>0&&isWall(x,y-1)&&!solid(x-1,y-1)) continue;
+   let y1=y;
+   while(y1+1<rows&&isWall(x,y1+1)&&!solid(x-1,y1+1)) y1++;
+   cb('w',y,y1,x);
+  }
+  for(let x=0;x<columns-1;x++) for(let y=0;y<rows;y++) {
+   if(!isWall(x,y)||solid(x+1,y)) continue;
+   if(y>0&&isWall(x,y-1)&&!solid(x+1,y-1)) continue;
+   let y1=y;
+   while(y1+1<rows&&isWall(x,y1+1)&&!solid(x+1,y1+1)) y1++;
+   cb('e',y,y1,x);
+  }
+ }
+ function wallDetails(style) {
+  const baseColor=style==='hospital'?[.25,.29,.28]:style==='subway'?[.18,.21,.21]:[.14,.15,.14];
+  const capColor=[.43,.47,.44], railColor=[.52,.57,.56], pipeColor=[.21,.25,.22];
+  wallRuns((side,a0,a1,fixed)=>{
+   const len=a1-a0+1;
+   const cov=style==='hospital'?.10:.12;
+   if(side==='n') box(a0,.012,fixed-.030,len,cov,.030,5,baseColor,NORTH|TOP|EAST|WEST);
+   else if(side==='s') box(a0,.012,fixed+1.0,len,cov,.030,5,baseColor,SOUTH|TOP|EAST|WEST);
+   else if(side==='w') box(fixed-.030,.012,a0,.030,cov,len,5,baseColor,WEST|TOP|NORTH|SOUTH);
+   else box(fixed+1.0,.012,a0,.030,cov,len,5,baseColor,EAST|TOP|NORTH|SOUTH);
+   if(style==='subway'&&len>1) {
+    if(side==='n') box(a0,2.02,fixed-.026,len,.045,.026,5,capColor,NORTH|TOP|EAST|WEST);
+    else if(side==='s') box(a0,2.02,fixed+1.0,len,.045,.026,5,capColor,SOUTH|TOP|EAST|WEST);
+    else if(side==='w') box(fixed-.026,2.02,a0,.026,.045,len,5,capColor,WEST|TOP|NORTH|SOUTH);
+    else box(fixed+1.0,2.02,a0,.026,.045,len,5,capColor,EAST|TOP|NORTH|SOUTH);
+   } else if(style==='hospital'&&len>2) {
+    if(side==='n') box(a0,.90,fixed-.075,len,.052,.075,2,railColor);
+    else if(side==='s') box(a0,.90,fixed+1.0,len,.052,.075,2,railColor);
+    else if(side==='w') box(fixed-.075,.90,a0,.075,.052,len,2,railColor);
+    else box(fixed+1.0,.90,a0,.075,.052,len,2,railColor);
+    for(let a=a0+1;a<=a1;a+=3) {
+     if(side==='n') box(a-.04,.86,fixed-.075,.08,.060,.075,2,[.34,.38,.37]);
+     else if(side==='s') box(a-.04,.86,fixed+1.0,.08,.060,.075,2,[.34,.38,.37]);
+     else if(side==='w') box(fixed-.075,.86,a-.04,.075,.060,.08,2,[.34,.38,.37]);
+     else box(fixed+1.0,.86,a-.04,.075,.060,.08,2,[.34,.38,.37]);
+    }
+   } else if(style==='tunnel'&&len>2) {
+    if(side==='n') box(a0,1.62,fixed-.050,len,.055,.050,2,pipeColor,NORTH|TOP|EAST|WEST);
+    else if(side==='s') box(a0,1.62,fixed+1.0,len,.055,.050,2,pipeColor,SOUTH|TOP|EAST|WEST);
+    else if(side==='w') box(fixed-.050,1.62,a0,.050,.055,len,2,pipeColor,WEST|TOP|NORTH|SOUTH);
+    else box(fixed+1.0,1.62,a0,.050,.055,len,2,pipeColor,EAST|TOP|NORTH|SOUTH);
+   }
+  });
  }
 
  function drawFacility(kind,x,z,h) {
@@ -1179,6 +1619,15 @@ function makeYardRenderer() {
    box(x-.02,h-.46,z-.02,.04,.39,.04,5,[.13,.15,.15]);
    box(x-.09,h-.52,z-.09,.18,.06,.18,5,[.16,.18,.18]);
   }
+  const style=MAP.theme.style;
+  if(style==='subway'||style==='hospital') {
+   const vent=[.30,.34,.33];
+   for(let z=7;z<rows-4;z+=13) for(let x=6;x<columns-4;x+=17) {
+    if(inside(x,z)||inside(x+.7,z)||inside(x,z+.5)||inside(x+.7,z+.5)) continue;
+    box(x,h-.105,z,.66,.035,.42,5,vent);
+    for(let i=0;i<3;i++) box(x+.11+i*.15,h-.122,z+.09,.075,.006,.24,5,[.17,.20,.19]);
+   }
+  }
  }
  const metalColors=[[.31,.48,.47],[.42,.45,.51],[.53,.30,.248],[.52,.43,.305],[.32,.36,.42]];
  const mesh=gl.createBuffer();
@@ -1199,7 +1648,12 @@ function makeYardRenderer() {
     const h=MAP.heights[y*columns+x];
     if(h<=.01) continue;
     if(onStairs(x,y)) box(x,0,y,1,h,1,1,stairColor);
-    else box(x,h-.16,y,1,.16,1,1,floorColor);
+    else {
+     box(x,h-.16,y,1,.16,1,1,floorColor);
+     /* Give the raised walkway the same per-map floor material as the ground
+        instead of leaving it as a flat concrete slab top. */
+     face([x,h+.002,y],[x+1,h+.002,y],[x+1,h+.002,y+1],[x,h+.002,y+1],[0,1,0],floorColor,0);
+    }
     for(const [side,nx,ny] of [['n',x,y-1],['s',x,y+1],['w',x-1,y],['e',x+1,y]]) {
      if(nx<0||ny<0||nx>=columns||ny>=rows) continue;
      if(solid(nx,ny)) continue;
@@ -1349,6 +1803,7 @@ function makeYardRenderer() {
     }
    }
   }
+  wallDetails(style);
   if(theme.ceiling) buildCeiling(theme.ceiling);
   for(const item of MAP.props) drawProp(item);
   if(style==='yard') {
@@ -1373,7 +1828,7 @@ function makeYardRenderer() {
   for(const [x0,x1,z,title,sub,warm,level] of MAP.signs) gantry(x0,x1,z,title,sub,warm,level);
   for(const s of MAP.wallSigns) signObjects.push({x:s.x,y:s.y,z:s.z,width:s.w,height:s.h,data:makeSign(s.text,s.sub,s.accent)});
   for(const [x,z,y,w] of lights) {
-   const clr=w>0?[1,.66,.35]:[.38,.94,1];
+   const clr=w>0?[1,.70,.42]:[.62,.86,.94];
    let arm=null;
    for(let dist=1;dist<12&&!arm;dist++) {
     arm=[[dist,0],[-dist,0],[0,dist],[0,-dist]].find(([dx,dz])=>solid(Math.floor(x+dx),Math.floor(z+dz)));
@@ -1602,6 +2057,8 @@ function makeYardRenderer() {
   gl.uniform2f(u.uScale,focal*2/W.width,focal*2/W.height);
   gl.uniform1f(u.uPitch,look*2);gl.uniform1f(u.uEye,eye);gl.uniform1f(u.uTime,frames/60);
   gl.uniform1f(u.uFlash,muzzle>0?.66:0);
+  const style=styleIds[MAP.theme.style];
+  gl.uniform1f(u.uStyle,style===undefined?0:style);
   gl.uniform4fv(u['uLights[0]'],lightFrame);
   gl.uniform3fv(u.uFog,MAP.theme.fog);gl.uniform3fv(u.uAmbient,MAP.theme.ambient);
  }
@@ -1610,7 +2067,7 @@ function makeYardRenderer() {
  catch(error) {console.warn('Player viewmodel V2 unavailable:',error.message);
   try {viewPass=makeViewPassLegacy(gl,program,playerLight);} catch(error) {console.warn('Player viewmodel unavailable:',error.message);}
  }
- function draw(view,dx,dy,look,drawables) {
+ function draw(view,dx,dy,look,drawables,effects) {
   prepareLights(view);
   if(canvas.width!==W.width||canvas.height!==W.height) {canvas.width=W.width;canvas.height=W.height;}
   gl.viewport(0,0,W.width,W.height);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
@@ -1666,6 +2123,11 @@ function makeYardRenderer() {
   groundShadows(characterClaims&&characterClaims.size?fallback.filter(item=>!characterClaims.has(item.actor)):modelItems);
   shadowAttribs.forEach(index=>gl.disableVertexAttribArray(index));
   drawModels(view,dx,dy,look,fallback);
+  /* Ground stains and motes use the just-written scene depth buffer. Drawn
+     before the optional Three character pass so that pass owns the final GL
+     state; characters still occlude them normally through depth testing. */
+  if(effects&&((effects.pools&&effects.pools.length)||(effects.motes&&effects.motes.length)))
+   drawBloodEffects(view,dx,dy,look,effects);
   if(characterClaims&&characterClaims.size&&characterModels.render) {
    try {characterModels.render();} catch(error) {
     if(!draw.characterWarning) {draw.characterWarning=true;console.warn('Character meshes skipped:',error.message);}
@@ -1673,7 +2135,7 @@ function makeYardRenderer() {
   }
   return canvas;
  }
- return {draw,canvas,lights,rebuild,viewPass,hasModels:()=>!!modelProgram&&!gl.isContextLost(),photoCount:()=>loadedPhotos};
+ return {draw,drawBloodEffects,canvas,lights,rebuild,viewPass,hasModels:()=>!!modelProgram&&!gl.isContextLost(),photoCount:()=>loadedPhotos};
 }
 try {yard3D=makeYardRenderer();} catch(error) {console.warn('WebGL renderer unavailable:',error.message);}
 
@@ -1760,7 +2222,10 @@ function paintYard() {
  if(!yard3D||yard3D.canvas.getContext('webgl').isContextLost()) {paintLegacy();return;}
  const dx=Math.cos(view.angle),dy=Math.sin(view.angle),w=W.width,h=W.height;
  paintSky(view,look);
- ctx.drawImage(yard3D.draw(view,dx,dy,look,yardActors(demo)),0,0);
+ /* Effects are world-space and handed to the WebGL pass only while a run is
+    active, so the menu can never show the previous run's stains. */
+ const bloodEffects=demo?null:{pools:bloodPools,motes:bloodMotes,mapId:selectedMap};
+ ctx.drawImage(yard3D.draw(view,dx,dy,look,yardActors(demo),bloodEffects),0,0);
  paintBlood(view,dx,dy,look,w,h);
  const theme=MAP.theme;
  if(effectsOn&&(theme.lightCone||0)>0) {
@@ -1781,7 +2246,7 @@ function paintYard() {
   }
   ctx.globalCompositeOperation='source-over';
  }
- paintObjectiveBeacon(view,dx,dy,look,w,h);
+ paintNavMarker(view,dx,dy,look,w,h);
  ctx.globalCompositeOperation='screen';
  for(const [x,z,y,color] of yard3D.lights) {
   const wx=x-view.x,wz=z-view.y,forward=wx*dx+wz*dy;
@@ -2001,12 +2466,16 @@ function paintLegacy() {
   }
  }
  ctx.globalAlpha=1;
+ /* Canvas fallback: cut stains and motes against the raycast depth buffer so
+    nothing is painted over a wall face. */
+ if(!demo) paintBloodFallback(view,dx,dy,look,width,height);
  if(demo) {
   const haze=ctx.createRadialGradient(width*.73,horizon,3,width*.73,horizon,width*.47);
   haze.addColorStop(0,'#d89a5a32');haze.addColorStop(1,'#d89a5a00');
   ctx.fillStyle=haze;ctx.fillRect(0,0,width,height);
  }
  if(blast>0) {ctx.fillStyle=`rgba(255,196,120,${clamp(.16*blast,0,.16)})`;ctx.fillRect(0,0,width,height);}
+ if(!demo) paintNavMarker(view,dx,dy,look,width,height);
  paintMelee(width,height);
  paintDamageDir(view,width,height);
  if(mode==='play'||mode==='pause') paintGun();
@@ -2153,11 +2622,40 @@ function drawMapMarkers(target,detailed) {
   else {target.fillStyle='#bfe873';target.fill();}
  }
  if(story) {
-  if(story.objective) {
-   const mx=story.objective.x*scale,my=off+story.objective.y*scale,pulse=1+Math.sin(frames*.09)*.35;
-   target.save();target.translate(mx,my);target.rotate(Math.PI/4);
-   target.fillStyle='#d6f56f';const s=(detailed?7:3.8)*pulse;target.fillRect(-s/2,-s/2,s,s);target.restore();
-   if(detailed) {target.strokeStyle='#d6f56f';target.lineWidth=1.4;target.beginPath();target.arc(mx,my,11*pulse,0,TAU);target.stroke();}
+  // 轻量路线：只画当前这一段已计算的路径，雷达上抽稀，避免每帧重算全图。
+  if(story.nav&&!story.nav.failed&&story.nav.path&&story.nav.path.length>1) {
+   const pts=story.nav.path,step=Math.max(1,Math.floor(pts.length/(detailed?90:26)));
+   target.save();
+   target.strokeStyle=detailed?'rgba(214,245,111,.62)':'rgba(214,245,111,.48)';
+   target.lineWidth=detailed?1.6:1;
+   target.beginPath();
+   for(let i=0;i<pts.length;i+=step) {
+    const px=pts[i].x*scale,py=off+pts[i].y*scale;
+    if(i===0) target.moveTo(px,py);else target.lineTo(px,py);
+   }
+   const last=pts[pts.length-1];
+   target.lineTo(last.x*scale,off+last.y*scale);
+   target.stroke();target.restore();
+  }
+  const chapter=STORY_CHAPTERS[story.chapter];
+  if(chapter) for(const [index,act] of chapter.acts.entries()) {
+   if(!act.point) continue;
+   const point=(index===story.act&&story.navGoal)?story.navGoal:{x:act.point[0],y:act.point[1]};
+   const mx=point.x*scale,my=off+point.y*scale;
+   if(index<story.act) {
+    if(!detailed) continue;
+    target.fillStyle='#6f8a5e';target.fillRect(mx-1.6,my-1.6,3.2,3.2);
+   } else if(index===story.act) {
+    const pulse=1+Math.sin(frames*.09)*.35;
+    target.save();target.translate(mx,my);target.rotate(Math.PI/4);
+    target.fillStyle='#d6f56f';const s=(detailed?7:3.8)*pulse;target.fillRect(-s/2,-s/2,s,s);target.restore();
+    if(detailed) {target.strokeStyle='#d6f56f';target.lineWidth=1.4;target.beginPath();target.arc(mx,my,11*pulse,0,TAU);target.stroke();}
+   }
+  }
+  if(story.navRecovered&&story.navGoal) {
+   const mx=story.navGoal.x*scale,my=off+story.navGoal.y*scale;
+   target.strokeStyle=detailed?'#e6b668':'#b99a5c';target.lineWidth=1;
+   target.beginPath();target.arc(mx,my,detailed?9:4,0,TAU);target.stroke();
   }
   for(const n of npcs) {
    target.fillStyle=n.downed?'#ff9c70':'#8fe8c0';

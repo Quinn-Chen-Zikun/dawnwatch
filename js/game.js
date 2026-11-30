@@ -39,6 +39,114 @@ function floorAt(x,y) {
  if(cx<0||cy<0||cx>=columns||cy>=rows) return 0;
  return heights[cy*columns+cx]||0;
 }
+/* ------------------------------------------------------------
+   血迹几何辅助：地面污迹只允许贴在与落点完全相同高度的可行走格内。
+   纯函数，便于在控制台直接验证墙前/墙后、角落、楼梯和二层边界。
+   ------------------------------------------------------------ */
+function bloodFloorAt(x,y) {return floorAt(x,y);}
+function bloodCeilingAt(x,y) {
+ const ceiling=MAP&&MAP.theme&&MAP.theme.ceiling;
+ if(!ceiling||!Number.isFinite(ceiling.height)) return Infinity;
+ const hole=MAP.ceilingHole;
+ const cx=Math.floor(x),cy=Math.floor(y);
+ if(hole&&cx>=hole.x0&&cx<=hole.x1&&cy>=hole.y0&&cy<=hole.y1) return ceiling.height+4.6;
+ return ceiling.height;
+}
+function bloodDecalScan(pool,options) {
+ const opts=options||{};
+ const solidAt=opts.solid||solid;
+ const heightAt=opts.floorAt||floorAt;
+ const facilities=opts.facilities||(MAP&&MAP.facilities);
+ const colCount=Number.isFinite(opts.columns)?opts.columns:columns;
+ const rowCount=Number.isFinite(opts.rows)?opts.rows:rows;
+ const result={cells:[],skippedSolid:0,skippedStep:0,skippedEmpty:0};
+ if(!pool||!Number.isFinite(pool.x)||!Number.isFinite(pool.y)) return result;
+ const radius=Math.max(.05,Number(pool.size)||.4);
+ const elev=Number.isFinite(pool.elev)?pool.elev:Number.isFinite(opts.elev)?opts.elev:heightAt(pool.x,pool.y);
+ const minX=Math.max(0,Math.floor(pool.x-radius)),maxX=Math.min(colCount-1,Math.floor(pool.x+radius));
+ const minZ=Math.max(0,Math.floor(pool.y-radius)),maxZ=Math.min(rowCount-1,Math.floor(pool.y+radius));
+ // Only stain cells connected to the actual contact point on the same surface.
+ // Diagonally touching cells hidden across a corner must not inherit the decal.
+ const canUse=(x,z)=>x>=minX&&x<=maxX&&z>=minZ&&z<=maxZ&&
+  !solidAt(x,z)&&!(facilities&&facilities.has(z*colCount+x))&&Math.abs(heightAt(x+.5,z+.5)-elev)<=.03;
+ const startX=Math.floor(pool.x),startZ=Math.floor(pool.y),connected=new Set(),queue=[];
+ if(canUse(startX,startZ)){connected.add(startZ*colCount+startX);queue.push([startX,startZ]);}
+ for(let i=0;i<queue.length;i++){
+  const [x,z]=queue[i];
+  for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
+   const nx=x+dx,nz=z+dz,key=nz*colCount+nx;
+   if(!connected.has(key)&&canUse(nx,nz)){connected.add(key);queue.push([nx,nz]);}
+  }
+ }
+
+ for(let z=minZ;z<=maxZ;z++) for(let x=minX;x<=maxX;x++) {
+  if(solidAt(x,z)||(facilities&&facilities.has(z*colCount+x))) {result.skippedSolid++;continue;}
+  const h=heightAt(x+.5,z+.5);
+  if(Math.abs(h-elev)>.03) {result.skippedStep++;continue;}
+  if(!connected.has(z*colCount+x)) {result.skippedEmpty++;continue;}
+  let x0=Math.max(x,pool.x-radius),x1=Math.min(x+1,pool.x+radius);
+  let z0=Math.max(z,pool.y-radius),z1=Math.min(z+1,pool.y+radius);
+  if(x0>=x1||z0>=z1) {result.skippedEmpty++;continue;}
+  /* Keep a hair of clearance from a solid neighbour so the decal plane never
+     bleeds onto a wall face or over the lip of a stair. */
+  const inset=.0035;
+  if(solidAt(x-1,z)) x0+=inset;
+  if(solidAt(x+1,z)) x1-=inset;
+  if(solidAt(x,z-1)) z0+=inset;
+  if(solidAt(x,z+1)) z1-=inset;
+  if(x0>=x1||z0>=z1) {result.skippedEmpty++;continue;}
+  result.cells.push({x0,x1,z0,z1,h});
+ }
+ return result;
+}
+function bloodDecalCells(pool,options) {return bloodDecalScan(pool,options).cells;}
+function bloodProbe(x,y) {
+ const cx=Math.floor(x),cy=Math.floor(y);
+ return Object.freeze({
+  x,y,cellX:cx,cellY:cy,tile:cell(cx,cy),solid:solid(cx,cy),
+  floor:floorAt(x,y),ceiling:bloodCeilingAt(x,y),
+  facility:(MAP&&MAP.facilities&&MAP.facilities.get(cy*columns+cx))||null
+ });
+}
+/* Surface a mote can rest on: normal floor, or the top of a solid cover/entity.
+   Keeps particles from sinking into a wall after passing over its top. */
+function bloodMoteSurface(x,y) {
+ const cx=Math.floor(x),cy=Math.floor(y);
+ const base=floorAt(x,y);
+ if(cx<0||cy<0||cx>=columns||cy>=rows||!solid(cx,cy)) return base;
+ return base+coverHeight(cx,cy);
+}
+function bloodMoteBlocked(x,y,z,radius) {
+ const r=Number.isFinite(radius)?radius:.015;
+ if(!Number.isFinite(x)||!Number.isFinite(y)) return true;
+ const corners=[[x,y],[x-r,y-r],[x+r,y-r],[x-r,y+r],[x+r,y+r]];
+ for(const [px,py] of corners) {
+  const cx=Math.floor(px),cy=Math.floor(py);
+  if(cx<0||cy<0||cx>=columns||cy>=rows) return true;
+  if(!solid(cx,cy)) continue;
+  const top=bloodMoteSurface(cx+.5,cy+.5);
+  if(!(Number.isFinite(z)&&z>top+.04)) return true;
+ }
+ /* Even over walkable ground, a mote below the local floor surface would be
+    inside the step riser; end the flight instead of clipping into it. */
+ return !Number.isFinite(z)||z<floorAt(x,y)+.03;
+}
+const bloodDebug={decalPools:0,decalQuads:0,decalSolid:0,decalStep:0,motesDrawn:0,
+ motesSpawned:0,motesBlocked:0,motesGrounded:0,motesCeiling:0,
+ tracersDrawn:0,tracersOccluded:0,fallbackPools:0,fallbackMotes:0,fallbackOccluded:0};
+globalThis.DawnwatchBloodGeometry=Object.freeze({
+ decalCells:bloodDecalCells,
+ auditDecal:bloodDecalScan,
+ probe:bloodProbe,
+ surfaceHeight:bloodFloorAt,
+ moteSurface:bloodMoteSurface,
+ ceilingAt:bloodCeilingAt,
+ moteBlocked:bloodMoteBlocked
+});
+globalThis.DawnwatchBloodDebug=Object.freeze({
+ snapshot:()=>Object.freeze({...bloodDebug}),
+ reset:()=>{for(const key of Object.keys(bloodDebug)) bloodDebug[key]=0;}
+});
 function move(actor,dx,dy,radius) {
  const base=floorAt(actor.x,actor.y);
  if(fits(actor.x+dx,actor.y,radius)&&Math.abs(floorAt(actor.x+dx,actor.y)-base)<=.62) actor.x+=dx;
@@ -300,6 +408,7 @@ function syncMenu() {
  $('start').innerHTML=storyMode?((storyProgress>0?'继续':'开始')+'战役 · '+chapter.code+' <span aria-hidden="true">↗</span>'):'进入隔离区 <span aria-hidden="true">↗</span>';
  $('menuKicker').textContent=storyMode?'剧情战役 / STORY CAMPAIGN · 三人小队':'单人生存 / ZOMBIE SURVIVAL';
  $('menuBlurb').textContent=storyMode?chapter.brief:def.blurb;
+ if($('storyBrief')) $('storyBrief').textContent='破晓前最后三小时。五章连续探索线，每章 5–7 个检查点：确认地点、沿路线推进，把感染样本送到北岭大桥的撤离车队。';
  $('sceneTagline').textContent=def.tagline;
  $('sectorTag').textContent=storyMode?(chapter.place+' / '+columns+' × '+rows):def.code+' / '+columns+' × '+rows;
  $('sectorName').textContent=storyMode?chapter.title:def.name;
@@ -508,51 +617,205 @@ function spawnAt(type,x,y,elite=false) {
   speedScale:boss?profile.speed/.72:elite?1.1:1});
  if(boss) {setNotice(profile.name+' 出现',2.8);tone(62,.9,'sawtooth',.15,28);}
 }
+
+/* ------------------------------------------------------------
+   剧情导航：75×75 网格 BFS，沿可走地面且高度差 ≤ .62，
+   与移动/感染者使用的旧通行规则一致（因此会自动经过楼梯与二层）。
+   只在检查点切换、玩家偏离路线或定期校验时重算，不逐帧全图搜索。
+   ------------------------------------------------------------ */
+function navCellOk(x,y) {
+ return x>0&&y>0&&x<columns-1&&y<rows-1&&!solid(x,y);
+}
+function navCellHeight(x,y) {return floorAt(x+.5,y+.5);}
+function navFindStart(x,y) {
+ const cx=clamp(Math.floor(x),1,columns-2),cy=clamp(Math.floor(y),1,rows-2);
+ if(navCellOk(cx,cy)) return {x:cx,y:cy};
+ for(let r=1;r<=2;r++) for(let dy=-r;dy<=r;dy++) for(let dx=-r;dx<=r;dx++) {
+  if(Math.max(Math.abs(dx),Math.abs(dy))!==r) continue;
+  const nx=cx+dx,ny=cy+dy;
+  if(navCellOk(nx,ny)) return {x:nx,y:ny};
+ }
+ return null;
+}
+function navFindGoal(x,y) {
+ const gx=clamp(Math.floor(x),1,columns-2),gy=clamp(Math.floor(y),1,rows-2);
+ const targetH=floorAt(x,y);
+ if(navCellOk(gx,gy)&&Math.abs(navCellHeight(gx,gy)-targetH)<=.7) return {x:gx,y:gy};
+ let best=null,bestScore=Infinity;
+ for(let r=1;r<=5;r++) for(let dy=-r;dy<=r;dy++) for(let dx=-r;dx<=r;dx++) {
+  if(Math.max(Math.abs(dx),Math.abs(dy))!==r) continue;
+  const nx=gx+dx,ny=gy+dy;
+  if(!navCellOk(nx,ny)) continue;
+  const score=Math.hypot(dx,dy)+Math.abs(navCellHeight(nx,ny)-targetH)*2;
+  if(score<bestScore) {bestScore=score;best={x:nx,y:ny};}
+ }
+ return best;
+}
+function navBuildPath(fromX,fromY,toX,toY) {
+ const start=navFindStart(fromX,fromY),goal=navFindGoal(toX,toY);
+ if(!start||!goal) return null;
+ const total=columns*rows,startIdx=start.y*columns+start.x,goalIdx=goal.y*columns+goal.x;
+ const originalOk=goal.x===Math.floor(toX)&&goal.y===Math.floor(toY)&&fits(toX,toY,.23);
+ const prev=new Int32Array(total).fill(-1),queue=new Int32Array(total);
+ prev[startIdx]=startIdx;queue[0]=startIdx;
+ const goalH=navCellHeight(goal.x,goal.y);
+ let head=0,tail=1,found=startIdx===goalIdx?startIdx:-1,best=startIdx,bestScore=Infinity,near=startIdx,nearScore=Infinity;
+ while(head<tail&&found<0) {
+  const at=queue[head++],x=at%columns,y=(at/columns)|0,h0=navCellHeight(x,y);
+  const score=Math.hypot(x-goal.x,y-goal.y);
+  if(score<nearScore) {nearScore=score;near=at;}
+  if(Math.abs(h0-goalH)<=.62&&score<bestScore) {bestScore=score;best=at;}
+  for(const [nx,ny] of [[x+1,y],[x-1,y],[x,y+1],[x,y-1]]) {
+   if(!navCellOk(nx,ny))continue;
+   const ni=ny*columns+nx;if(prev[ni]!==-1||Math.abs(navCellHeight(nx,ny)-h0)>.62)continue;
+   prev[ni]=at;queue[tail++]=ni;if(ni===goalIdx){found=ni;break;}
+  }
+ }
+ const end=found>=0?found:bestScore<Infinity?best:near,recovered=found<0||!originalOk;
+ const endPoint=found>=0&&originalOk?{x:toX,y:toY}:{x:(end%columns)+.5,y:((end/columns)|0)+.5};
+ const raw=[];let at=end,guard=0;
+ while(guard++<=total) {
+  raw.push({x:(at%columns)+.5,y:((at/columns)|0)+.5});
+  if(at===startIdx)break;at=prev[at];if(at<0)return null;
+ }
+ raw.reverse();
+ if(Math.hypot(raw.at(-1).x-endPoint.x,raw.at(-1).y-endPoint.y)>.01)raw.push(endPoint);
+ // Keep the last reachable point before a turn, never the first blocked point.
+ // Limit the look-ahead to a local section so the guidance remains responsive.
+ const path=[];let anchor={x:fromX,y:fromY},index=0;
+ while(index<raw.length) {
+  let bestIndex=-1;
+  for(let j=index;j<Math.min(raw.length,index+7);j++){
+   const q=raw[j];
+   if(!walkableLine(anchor.x,anchor.y,q.x,q.y,.23))break;
+   bestIndex=j;
+  }
+  if(bestIndex<0)return null;
+  const q=raw[bestIndex];if(Math.hypot(anchor.x-q.x,anchor.y-q.y)>.025)path.push(q);
+  anchor=q;index=bestIndex+1;
+ }
+ if(!path.length)path.push(endPoint);
+ let length=0,px=fromX,py=fromY;
+ for(const q of path){length+=Math.hypot(q.x-px,q.y-py);px=q.x;py=q.y;}
+ return {path,goal:endPoint,recovered,length};
+}
+function storyNavTarget() {
+ if(!story) return null;
+ const chapter=STORY_CHAPTERS[story.chapter],act=chapter&&chapter.acts[story.act];
+ if(!act||!act.point) return null;
+ return story.navGoal||{x:act.point[0],y:act.point[1]};
+}
+function storyNavGuidePoint() {
+ const target=storyNavTarget();
+ if(!target) return null;
+ const nav=story.nav;
+ if(nav&&!nav.failed&&nav.path&&nav.path.length) {
+  let i=Math.min(nav.cursor||0,nav.path.length-1);
+  const last=nav.path.length-1;
+  while(i<last&&Math.hypot(player.x-nav.path[i].x,player.y-nav.path[i].y)<1.0&&walkableLine(player.x,player.y,nav.path[i+1].x,nav.path[i+1].y,.23)) i++;
+  return nav.path[i];
+ }
+ return target;
+}
+function updateStoryNav(dt) {
+ if(!story) return;
+ story.navClock=Math.max(0,(story.navClock||0)-dt);
+ const target=storyNavTarget();
+ if(!target) {story.nav=null;return;}
+ let nav=story.nav;
+ let stale=!nav||nav.failed||Math.abs((nav.tx??0)-target.x)>.001||Math.abs((nav.ty??0)-target.y)>.001;
+ if(!stale&&story.navClock<=0&&nav.path.length) {
+  const cursor=nav.path[Math.min(nav.cursor||0,nav.path.length-1)];
+  if(!cursor||Math.hypot(player.x-cursor.x,player.y-cursor.y)>3.6) stale=true;
+ }
+ if(stale&&story.navClock<=0) {
+  const built=navBuildPath(player.x,player.y,target.x,target.y);
+  if(built) {
+   built.tx=target.x;built.ty=target.y;built.cursor=0;
+   story.nav=built;
+   story.navDistance=built.length;
+   const shifted=Math.hypot(built.goal.x-target.x,built.goal.y-target.y)>.6;
+   if(shifted||built.recovered) {
+    if(!story.navRecovered) setNotice('路线受阻 · 已改标最近可到达位置',2.6);
+    story.navRecovered=true;
+    if(shifted) story.navGoal={x:built.goal.x,y:built.goal.y};
+   }
+  } else {
+   story.nav={failed:true,path:[],cursor:0,tx:target.x,ty:target.y};
+   story.navDistance=Math.hypot(player.x-target.x,player.y-target.y);
+   if(!story.navRecovered) setNotice('路线受阻 · 按屏幕边缘方向继续前进',2.6);
+   story.navRecovered=true;
+  }
+  story.navClock=1.0;
+  nav=story.nav;
+ }
+ nav=story.nav;
+ if(!nav||nav.failed||!nav.path||!nav.path.length) {
+  story.navDistance=Math.hypot(player.x-target.x,player.y-target.y);
+  return;
+ }
+ while(nav.cursor<nav.path.length-1&&Math.hypot(player.x-nav.path[nav.cursor].x,player.y-nav.path[nav.cursor].y)<.95&&walkableLine(player.x,player.y,nav.path[nav.cursor+1].x,nav.path[nav.cursor+1].y,.23)) nav.cursor++;
+ let distance=Math.hypot(player.x-nav.path[nav.cursor].x,player.y-nav.path[nav.cursor].y);
+ for(let i=nav.cursor;i<nav.path.length-1;i++)
+  distance+=Math.hypot(nav.path[i+1].x-nav.path[i].x,nav.path[i+1].y-nav.path[i].y);
+ story.navDistance=distance;
+}
 function startStory(index) {
  storyChapter=clamp(index,0,STORY_CHAPTERS.length-1);
  const chapter=STORY_CHAPTERS[storyChapter];
  applyMap(chapter.map,true);
  reset();
- story={chapter:storyChapter,act:0,objective:null,spawned:0,spawnTimer:1,aliveCap:6,bossSpawned:false,barkClock:0,ended:false};
+ story={chapter:storyChapter,act:0,objective:null,spawned:0,pending:0,spawnTimer:1,aliveCap:6,
+  bossSpawned:false,hold:0,holdNeed:0,nav:null,navClock:0,navDistance:null,navGoal:null,navRecovered:false,
+  barkClock:0,ended:false};
  wave=storyChapter*2+1;
  spawnSquad();
  activateAudio();startAmbience();setMode('play');lockAim();
  if(chapter.intro) for(const [who,line] of chapter.intro) say(who,line,4.2);
  setupStoryAct(0,true);
 }
+function spawnStoryBoss(point) {
+ let x=point?point[0]:player.x,y=point?point[1]:player.y;
+ if(!fits(x,y,.3)||Math.hypot(x-player.x,y-player.y)<2.4) {
+  const base=Math.atan2(y-player.y,x-player.x),height=floorAt(x,y);
+  let placed=false;
+  for(let attempt=1;attempt<=16&&!placed;attempt++) {
+   const angle=base+(attempt%2?1:-1)*Math.PI*2*Math.ceil(attempt/2)/16,radius=2.6+attempt*.16;
+   const nx=x+Math.cos(angle)*radius,ny=y+Math.sin(angle)*radius;
+   if(fits(nx,ny,.3)&&Math.abs(floorAt(nx,ny)-height)<.7) {x=nx;y=ny;placed=true;}
+  }
+ }
+ spawnAt('boss',x,y,false);
+ story.bossSpawned=true;
+ alarm=2.2;blast=.35;
+}
 function setupStoryAct(index,first) {
  const chapter=STORY_CHAPTERS[story.chapter],act=chapter.acts[index];
  if(!act) return;
- story.act=index;story.spawned=0;story.spawnTimer=first?6.5:2.4;story.phaseTime=0;
- story.aliveCap=act.cap??(5+story.chapter);
- story.objective=act.point?{x:act.point[0],y:act.point[1],label:act.label}:null;
+ story.act=index;
+ story.hold=0;story.holding=false;story.holdNeed=act.hold??1.2;
+ story.pending=Math.max(0,act.encounter?.count||0);
+ story.spawned=0;story.spawnTimer=first?4.5:1.4;story.phaseTime=0;
+ story.aliveCap=act.encounter?.cap??4;
+ story.navGoal=act.point?{x:act.point[0],y:act.point[1]}:null;
+ story.nav=null;story.navClock=0;story.navDistance=null;story.navRecovered=false;
+ story.objective=act.point?{x:act.point[0],y:act.point[1],label:act.label,
+  area:act.area||zone(act.point[0],act.point[1]),kind:act.kind||'checkpoint'}:null;
  story.bossSpawned=false;
- wave=story.chapter*2+index+1;
- if(act.type==='boss') {
-  let point=act.point||[player.x,player.y];
-  if(Math.hypot(point[0]-player.x,point[1]-player.y)<3.2) {
-   const base=Math.atan2(point[1]-player.y,point[0]-player.x);
-   for(let attempt=0;attempt<12;attempt++) {
-    const angle=base+(attempt?Math.PI*2*attempt/12:0),radius=3.6+Math.random()*1.6;
-    const x=point[0]+Math.cos(angle)*radius,y=point[1]+Math.sin(angle)*radius;
-    if(fits(x,y,.3)&&Math.abs(floorAt(x,y)-floorAt(player.x,player.y))<.7) {point=[x,y];break;}
-   }
-  }
-  spawnAt('boss',point[0],point[1],false);
-  story.bossSpawned=true;story.aliveCap=act.cap??3;story.spawnTimer=2.8;
-  alarm=2.2;blast=.35;
- } else if(act.type==='clear') {
-  tone(240,.14,'triangle',.06,180);
- }
+ wave=story.chapter*2+Math.min(index,2)+1;
+ if(act.kind==='boss') {
+  spawnStoryBoss(act.point);
+  story.spawnTimer=2.2;
+ } else if(!first) tone(240,.12,'triangle',.05,210);
  if(act.dialogue) for(const [who,line] of act.dialogue) say(who,line,4);
 }
 function advanceStoryAct() {
  if(!story||story.ended) return;
- const chapter=STORY_CHAPTERS[story.chapter];
+ const chapter=STORY_CHAPTERS[story.chapter],completed=chapter.acts[story.act];
  story.act++;
  tone(520,.2,'triangle',.1,780);
  if(story.act>=chapter.acts.length) {chapterComplete();return;}
- setNotice('阶段完成 · '+chapter.acts[story.act].label,2.2);
+ setNotice((completed&&completed.kind==='boss'?'首领击倒 · ':'检查点确认 · ')+chapter.acts[story.act].label,2.4);
  setupStoryAct(story.act,false);
 }
 function chapterComplete() {
@@ -578,23 +841,36 @@ function updateStory(dt) {
  if(!story||story.ended) return;
  const chapter=STORY_CHAPTERS[story.chapter],act=chapter.acts[story.act];
  if(!act) return;
- story.phaseTime+=dt;story.spawnTimer-=dt;
- const alive=enemies.length;
- if(act.type==='reach') {
-  if(story.spawnTimer<=0&&alive<story.aliveCap) {spawn(storyEnemyType(story.chapter));story.spawnTimer=2.4+Math.random()*1.8;}
-  const objective=story.objective;
-  if(objective&&Math.hypot(player.x-objective.x,player.y-objective.y)<1.45) {advanceStoryAct();return;}
- } else if(act.type==='clear') {
-  if(story.spawned<(act.count??8)&&story.spawnTimer<=0&&alive<story.aliveCap) {
-   spawn(storyEnemyType(story.chapter));story.spawned++;story.spawnTimer=.75+Math.random()*.95;
+ story.phaseTime+=dt;
+ // 有限遭遇：每段只补充固定数量，用尽后不再刷新。
+ if(story.pending>0) {
+  story.spawnTimer-=dt;
+  if(story.spawnTimer<=0&&enemies.length<story.aliveCap) {
+   spawn(storyEnemyType(story.chapter));
+   story.pending--;story.spawned++;
+   story.spawnTimer=1.1+Math.random()*1.1;
   }
-  if(story.spawned>=(act.count??8)&&enemies.length===0) {advanceStoryAct();return;}
- } else if(act.type==='boss') {
-  if(story.spawnTimer<=0&&alive<story.aliveCap) {spawn(storyEnemyType(story.chapter));story.spawnTimer=3+Math.random()*1.7;}
-  const boss=enemies.find(z=>z.boss);
-  if(boss) story.objective={x:boss.x,y:boss.y,label:act.label};
-  if(story.bossSpawned&&!boss&&enemies.length===0) {advanceStoryAct();return;}
  }
+ if(act.kind==='boss') {
+  if(!story.bossSpawned) spawnStoryBoss(act.point);
+  const boss=enemies.find(z=>z.boss);
+  if(story.bossSpawned&&!boss) {advanceStoryAct();return;}
+ } else {
+  // 到达检查点后短时确认即可推进；不等清场，也不限制剩余敌人。
+  const radius=act.radius??1.9;
+  const atPoint=point=>{
+   const heightOk=Math.abs(floorAt(player.x,player.y)-floorAt(point.x,point.y))<=.85;
+   return heightOk&&Math.hypot(player.x-point.x,player.y-point.y)<=radius&&walkableLine(player.x,player.y,point.x,point.y,.20);
+  };
+  let reached=atPoint({x:act.point[0],y:act.point[1]});
+  if(!reached&&story.navGoal) reached=atPoint(story.navGoal);
+  story.holding=reached;
+  if(reached) {
+   story.hold=(story.hold||0)+dt;
+   if(story.hold>=(act.hold??1.2)) {advanceStoryAct();return;}
+  } else story.hold=Math.max(0,(story.hold||0)-dt*2.4);
+ }
+ updateStoryNav(dt);
  story.barkClock=(story.barkClock??0)+dt;
  if(story.barkClock>32&&!dialogueCurrent&&!dialogueQueue.length) {
   story.barkClock=0;
@@ -1160,7 +1436,9 @@ function npcFire(n,target) {
  const distance=Math.hypot(target.x-n.x,target.y-n.y);
  if(Math.random()<clamp(.90-distance*.030,.42,.86)) {
   target.hp-=n.squad.damage*(.85+Math.random()*.3);target.flash=.10;
-  bloodBurst(target.x,target.y,floor+1.05,target.x-n.x,target.y-n.y,5,.9);
+  // bloodBurst takes a height above the local floor; passing floor+1.05 here
+  // used to add floorAt() a second time and float the motes one storey up.
+  bloodBurst(target.x,target.y,1.05,target.x-n.x,target.y-n.y,5,.9);
   if(target.hp<=0&&enemies.includes(target)) {
    killEnemy(target,Math.atan2(target.y-n.y,target.x-n.x));
    kills++;earn(Math.round(killValue(target.type,false)*.5));
@@ -1341,13 +1619,24 @@ function updateStoryHud() {
  const box=$('storyHud');
  if(!story) {box.hidden=true;return;}
  box.hidden=false;
- const chapter=STORY_CHAPTERS[story.chapter],act=chapter.acts[story.act]||{label:'',type:'reach'};
+ const chapter=STORY_CHAPTERS[story.chapter],acts=chapter.acts,total=acts.length;
+ const act=acts[story.act]||{label:'',point:null,hold:1.2};
  $('storyChapter').textContent=chapter.code+' · '+chapter.title+' · '+chapter.place;
  let extra='';
- if(act.type==='clear') extra='剩余 '+Math.max(0,(act.count??0)-story.spawned+enemies.length)+' 名';
- else if(act.type==='boss') extra=enemies.some(z=>z.boss)?'首领尚在':'残余 '+enemies.length;
- else if(story.objective) extra='距离 '+Math.round(Math.hypot(player.x-story.objective.x,player.y-story.objective.y))+'m';
- $('storyObjective').innerHTML=act.label+(extra?'<small>'+extra+'</small>':'');
+ if(act.kind==='boss') {
+  const bossAlive=enemies.some(z=>z.boss);
+  const distance=story.navDistance??(act.point?Math.hypot(player.x-act.point[0],player.y-act.point[1]):0);
+  extra=(bossAlive?'首领尚在':'首领已击倒')+' · '+Math.round(distance)+'m';
+ }
+ else if(story.holding&&story.holdNeed>0) extra='确认 '+Math.min(100,Math.round(story.hold/story.holdNeed*100))+'%';
+ else if(act.point) {
+  const goal=story.navGoal||{x:act.point[0],y:act.point[1]};
+  const distance=story.navDistance??Math.hypot(player.x-goal.x,player.y-goal.y);
+  extra=(story.navRecovered?'就近标记 · ':'')+Math.round(distance)+'m';
+ }
+ const stage='检查点 '+Math.min(story.act+1,total)+' / '+total;
+ const area=(act.area||(act.point?zone(act.point[0],act.point[1]):zone(player.x,player.y)));
+ $('storyObjective').innerHTML=act.label+'<small>'+stage+' · '+area+(extra?' · '+extra:'')+'</small>';
  $('storySquad').innerHTML=npcs.map(n=>{
   const percent=Math.max(0,Math.round(n.hp/n.maxHp*100));
   const state=n.downed?('救援 '+Math.min(100,Math.round((n.revive||0)/2.2*100))+'%'):('· '+npcIntentLabel(n));
@@ -1931,19 +2220,25 @@ function specialAttack(z,dist,dt) {
  return false;
 }
 
+/* z is a height above the actor's local floor. Every caller passes a relative
+   height; the floor is added exactly once here. */
 function bloodBurst(x,y,z,dx,dy=0,count=10,power=1) {
- z+=floorAt(x,y);
+ const ground=floorAt(x,y);
+ z=Math.max(ground+.05,ground+(Number.isFinite(z)?z:1.0));
  const length=Math.hypot(dx,dy)||1,ux=dx/length,uy=dy/length;
  for(let i=0;i<count;i++) {
   const angle=Math.random()*TAU,spread=.4+Math.random()*1.8;
+  const px=x+(Math.random()-.5)*.2,py=y+(Math.random()-.5)*.2;
+  if(!fits(px,py,.01)) continue;
   bloodMotes.push({
-   x:x+(Math.random()-.5)*.2,y:y+(Math.random()-.5)*.2,z:z+(Math.random()-.35)*.55,
+   x:px,y:py,z:z+(Math.random()-.35)*.55,
    vx:ux*power*(.55+Math.random()*1.5)+Math.cos(angle)*spread,
    vy:uy*power*(.55+Math.random()*1.5)+Math.sin(angle)*spread,
    vz:.55+Math.random()*2.3*power,
-   life:.45+Math.random()*.55,maxLife:1,size:.018+Math.random()*.03
+   life:.45+Math.random()*.55,maxLife:1,size:.018+Math.random()*.03,map:selectedMap
   });
  }
+ bloodDebug.motesSpawned+=count;
  if(bloodMotes.length>460) bloodMotes.splice(0,bloodMotes.length-460);
 }
 function killEnemy(z,dir) {
@@ -1961,21 +2256,41 @@ function killEnemy(z,dir) {
   corpses.splice(far,1);
  }
  bloodBurst(z.x,z.y,1.08,z.x-player.x,z.y-player.y,20,1.55);
- bloodPools.push({x:z.x,y:z.y,elev:floorAt(z.x,z.y),size:.52+Math.random()*.42,life:26,maxLife:26});
+ bloodPools.push({x:z.x,y:z.y,elev:floorAt(z.x,z.y),size:.52+Math.random()*.42,life:26,maxLife:26,map:selectedMap});
  if(bloodPools.length>28) bloodPools.splice(0,bloodPools.length-28);
  return true;
 }
 function updateBlood(dt) {
+ const mapId=selectedMap;
  for(let i=bloodMotes.length-1;i>=0;i--) {
-  const p=bloodMotes[i];p.life-=dt;p.vz-=9.8*dt;
-  p.x+=p.vx*dt;p.y+=p.vy*dt;p.z+=p.vz*dt;
-  const ground=floorAt(p.x,p.y);
-  if(p.z<=ground+.03) {p.z=ground+.03;p.vx*=.18;p.vy*=.18;p.vz=0;p.life=Math.min(p.life,.34);}
+  const p=bloodMotes[i];
+  if(p.map&&p.map!==mapId) {bloodMotes.splice(i,1);continue;}
+  p.life-=dt;p.vz-=9.8*dt;
+  const dx=p.vx*dt,dy=p.vy*dt,stepCount=Math.max(1,Math.ceil(Math.hypot(dx,dy)/.12));
+  // Sweep the motion in short segments. Even a slow or suspended browser frame
+  // cannot skip through a full wall cell to a walkable tile on the other side.
+  let blocked=false;
+  for(let step=0;step<stepCount;step++){
+   const nx=p.x+dx/stepCount,ny=p.y+dy/stepCount,nz=p.z+p.vz*dt/stepCount;
+   const ground=bloodMoteSurface(nx,ny),from=bloodMoteSurface(p.x,p.y);
+   const landing=nz<=ground+.035&&ground<=from+.035;
+   if(bloodMoteBlocked(nx,ny,landing?ground+.055:nz)){blocked=true;break;}
+   p.x=nx;p.y=ny;p.z=nz;
+   if(landing){
+    p.z=ground+.025;p.vx=p.vy=p.vz=0;p.life=Math.min(p.life,.34);
+    bloodDebug.motesGrounded++;break;
+   }
+   const ceiling=bloodCeilingAt(p.x,p.y);
+   if(p.z>ceiling-.05){p.z=ceiling-.05;p.vz=Math.min(0,p.vz);bloodDebug.motesCeiling++;}
+  }
+  if(blocked){p.vx=p.vy=p.vz=0;p.life=Math.min(p.life,.06);bloodDebug.motesBlocked++;}
   if(p.life<=0) bloodMotes.splice(i,1);
  }
  for(let i=bloodPools.length-1;i>=0;i--) {
-  bloodPools[i].life-=dt;
-  if(bloodPools[i].life<=0) bloodPools.splice(i,1);
+  const pool=bloodPools[i];
+  if(pool.map&&pool.map!==mapId) {bloodPools.splice(i,1);continue;}
+  pool.life-=dt;
+  if(pool.life<=0) bloodPools.splice(i,1);
  }
  for(let i=tracers.length-1;i>=0;i--) {
   tracers[i].life-=dt;
@@ -1986,73 +2301,150 @@ function updateBlood(dt) {
   if(corpse.deathT>(corpse.deathHold??8)+1.5) corpses.splice(i,1);
  }
 }
-function paintBlood(view,dx,dy,look,w,h) {
- if(!bloodPools.length&&!bloodMotes.length&&!tracers.length) return;
+/* Tracers stay a 2D effect, but each segment is only drawn while the world
+   ray from the camera to that point is clear. No gameplay data is changed. */
+function paintTracers(view,dx,dy,look,w,h) {
+ bloodDebug.tracersDrawn=0;bloodDebug.tracersOccluded=0;
+ if(!tracers.length||mode==='menu') return;
  ctx.save();
+ ctx.globalCompositeOperation='lighter';
+ for(const tracer of tracers) {
+  const samples=8,points=[];
+  for(let s=0;s<=samples;s++) {
+   const t=s/samples;
+   const wx=tracer.x1+(tracer.x2-tracer.x1)*t,wz=tracer.y1+(tracer.y2-tracer.y1)*t;
+   const wzH=tracer.z1+(tracer.z2-tracer.z1)*t;
+   const ax=wx-view.x,az=wz-view.y,forward=ax*dx+az*dy;
+   if(forward<.3||!visible(view.x,view.y,wx,wz)) {points.push(null);continue;}
+   points.push({
+    x:w/2+(az*dx-ax*dy)*focal/forward,
+    y:h*(.5+look)+(eye-wzH)*focal/forward
+   });
+  }
+  const alpha=clamp(tracer.life/tracer.maxLife,0,1);
+  ctx.strokeStyle='rgba(255,236,186,'+(alpha*.85)+')';
+  ctx.lineWidth=Math.max(1,2.2*alpha);
+  let drew=false;
+  for(let s=0;s<samples;s++) {
+   const a=points[s],b=points[s+1];
+   if(!a||!b) continue;
+   ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();drew=true;
+  }
+  const tip=points[samples];
+  if(tip) {
+   ctx.fillStyle='rgba(255,210,120,'+(alpha*.5)+')';
+   ctx.beginPath();ctx.arc(tip.x,tip.y,2.6*alpha+1,0,TAU);ctx.fill();
+  }
+  if(drew) bloodDebug.tracersDrawn++;else bloodDebug.tracersOccluded++;
+ }
+ ctx.restore();
+}
+/* WebGL path: ground decals and motes are drawn inside yard3D with the real
+   depth buffer, so this only retains the tracer overlay. */
+function paintBlood(view,dx,dy,look,w,h) {
+ if(mode==='menu') return;
+ paintTracers(view,dx,dy,look,w,h);
+}
+/* Canvas fallback: the raycast depth buffer is used to cut every ground stain
+   and mote at the first wall. Nothing is ever painted over a wall column. */
+function paintBloodFallback(view,dx,dy,look,w,h) {
+ bloodDebug.fallbackPools=0;bloodDebug.fallbackMotes=0;bloodDebug.fallbackOccluded=0;
+ if(mode==='menu') return;
+ if(!bloodPools.length&&!bloodMotes.length) return;
+ const useDepth=!!(depth&&depth.length);
+ ctx.save();
+ const strip=w>720?2:1;
  for(const pool of bloodPools) {
+  if(pool.map&&pool.map!==selectedMap) continue;
   const wx=pool.x-view.x,wz=pool.y-view.y,forward=wx*dx+wz*dy;
   if(forward<.5||forward>30) continue;
+  if(!visible(view.x,view.y,pool.x,pool.y)) {bloodDebug.fallbackOccluded++;continue;}
   const sx=w/2+(wz*dx-wx*dy)*focal/forward;
   const sy=h*(.5+look)+(eye-(pool.elev||0)-.01)*focal/forward;
-  const radius=pool.size*focal/forward;
-  if(sx<-radius||sx>w+radius) continue;
+  const radius=Math.max(1,pool.size*focal/forward);
+  if(sx+radius<0||sx-radius>w) continue;
   const alpha=clamp(pool.life/6,0,.55);
-  ctx.fillStyle='rgba(66,7,6,'+alpha+')';
-  ctx.beginPath();ctx.ellipse(sx,sy,radius,radius*.36,0,0,TAU);ctx.fill();
-  ctx.fillStyle='rgba(124,13,10,'+alpha*.55+')';
-  ctx.beginPath();ctx.ellipse(sx,sy,radius*.58,radius*.2,0,0,TAU);ctx.fill();
+  const x0=Math.max(0,Math.ceil(sx-radius)),x1=Math.min(w-1,Math.floor(sx+radius));
+  const paintEllipse=(rx,ry,fade,color)=>{
+   for(let x=x0;x<=x1;x+=strip) {
+    const rel=(x+.5-sx)/rx;
+    if(rel<=-1||rel>=1) continue;
+    if(useDepth&&depth[x]<forward-.08) continue;
+    const half=ry*Math.sqrt(1-rel*rel);
+    if(half<.2) continue;
+    const edge=clamp((1-Math.abs(rel))*3,0,1);
+    ctx.fillStyle='rgba('+color+','+(alpha*fade*edge)+')';
+    ctx.fillRect(x,sy-half,strip,half*2);
+   }
+  };
+  paintEllipse(radius,radius*.36,1,'66,7,6');
+  paintEllipse(radius*.58,radius*.2,.55,'124,13,10');
+  bloodDebug.fallbackPools++;
  }
  for(const drop of bloodMotes) {
+  if(drop.map&&drop.map!==selectedMap) continue;
   const wx=drop.x-view.x,wz=drop.y-view.y,forward=wx*dx+wz*dy;
   if(forward<.35||forward>26) continue;
   const sx=w/2+(wz*dx-wx*dy)*focal/forward;
   const sy=h*(.5+look)+(eye-drop.z)*focal/forward;
   if(sx<-10||sx>w+10||sy<-10||sy>h+10) continue;
+  const column=clamp(Math.round(sx),0,w-1);
+  if(useDepth&&depth[column]<forward+.02) {bloodDebug.fallbackOccluded++;continue;}
   const radius=clamp(drop.size*focal/forward,1,5);
   ctx.fillStyle='rgba(146,13,11,'+clamp(drop.life*1.7,0,.9)+')';
   ctx.beginPath();ctx.ellipse(sx,sy,radius*.72,radius*1.7,0,0,TAU);ctx.fill();
- }
- ctx.globalCompositeOperation='lighter';
- for(const tracer of tracers) {
-  const ax=tracer.x1-view.x,az=tracer.y1-view.y,af=ax*dx+az*dy;
-  const bx=tracer.x2-view.x,bz=tracer.y2-view.y,bf=bx*dx+bz*dy;
-  if(af<.3||bf<.3) continue;
-  const sx1=w/2+(az*dx-ax*dy)*focal/af,sy1=h*(.5+look)+(eye-tracer.z1)*focal/af;
-  const sx2=w/2+(bz*dx-bx*dy)*focal/bf,sy2=h*(.5+look)+(eye-tracer.z2)*focal/bf;
-  const alpha=clamp(tracer.life/tracer.maxLife,0,1);
-  ctx.strokeStyle='rgba(255,236,186,'+(alpha*.85)+')';
-  ctx.lineWidth=Math.max(1,2.2*alpha);
-  ctx.beginPath();ctx.moveTo(sx1,sy1);ctx.lineTo(sx2,sy2);ctx.stroke();
-  ctx.fillStyle='rgba(255,210,120,'+(alpha*.5)+')';
-  ctx.beginPath();ctx.arc(sx2,sy2,2.6*alpha+1,0,TAU);ctx.fill();
+  bloodDebug.fallbackMotes++;
  }
  ctx.restore();
 }
-function paintObjectiveBeacon(view,dx,dy,look,w,h) {
- if(!story||!story.objective||mode==='menu'||mode==='over') return;
- const objective=story.objective,wx=objective.x-view.x,wz=objective.y-view.y;
- const forward=wx*dx+wz*dy;
- if(forward<1||forward>42) return;
- const sx=w/2+(wz*dx-wx*dy)*focal/forward;
- const base=floorAt(objective.x,objective.y);
- const ground=h*(.5+look)+(eye-base)*focal/forward;
- const top=h*(.5+look)+(eye-base-3.4)*focal/forward;
- if(sx<-40||sx>w+40) return;
- const pulse=.5+.5*Math.sin(frames*.08);
- const width=clamp(60/forward,6,44);
- const grad=ctx.createLinearGradient(sx,top,sx,ground);
- grad.addColorStop(0,'rgba(214,245,111,0)');
- grad.addColorStop(.55,'rgba(214,245,111,'+(.08+.07*pulse)+')');
- grad.addColorStop(1,'rgba(214,245,111,'+(.16+.12*pulse)+')');
- ctx.save();ctx.globalCompositeOperation='lighter';ctx.fillStyle=grad;
- ctx.fillRect(sx-width/2,top,width,ground-top);
- const markY=h*(.5+look)+(eye-base-1.7)*focal/forward,size=clamp(11/forward,.0,12)+4+pulse*2;
- ctx.fillStyle='rgba(214,245,111,'+(.6+.3*pulse)+')';
- ctx.beginPath();ctx.moveTo(sx,markY-size);ctx.lineTo(sx+size,markY);ctx.lineTo(sx,markY+size);ctx.lineTo(sx-size,markY);ctx.closePath();ctx.fill();
+/* 导航标记只画在可见的下一段路点上；墙后/视野外改成屏幕边缘方向文字。
+   不再绘制可穿墙的绿色光柱。 */
+function paintNavMarker(view,dx,dy,look,w,h) {
+ if(!story||!story.objective||story.holding||mode==='menu'||mode==='over') return;
+ const point=storyNavGuidePoint();
+ if(!point) return;
+ const wx=point.x-view.x,wz=point.y-view.y;
+ const forward=wx*dx+wz*dy,side=wz*dx-wx*dy;
+ const distance=story.navDistance??Math.hypot(player.x-point.x,player.y-point.y);
+ const seen=visible(view.x,view.y,point.x,point.y);
+ const sx=forward>.01?w/2+side*focal/forward:w/2;
+ const onScreen=forward>.9&&sx>w*.07&&sx<w*.93;
+ if(seen&&onScreen) {
+  const base=floorAt(point.x,point.y);
+  const ground=h*(.5+look)+(eye-base)*focal/forward;
+  const markY=h*(.5+look)+(eye-base-1.35)*focal/forward;
+  const pulse=.5+.5*Math.sin(frames*.09);
+  const size=clamp(115/forward,3,10)+pulse*1.5;
+  ctx.save();
+  ctx.strokeStyle='rgba(214,245,111,'+(.52+.3*pulse)+')';
+  ctx.lineWidth=1.4;
+  ctx.beginPath();ctx.moveTo(sx,markY-size);ctx.lineTo(sx+size,markY);ctx.lineTo(sx,markY+size);ctx.lineTo(sx-size,markY);ctx.closePath();ctx.stroke();
+  ctx.fillStyle='rgba(214,245,111,'+(.16+.12*pulse)+')';ctx.fill();
+  ctx.strokeStyle='rgba(214,245,111,'+(.18+.1*pulse)+')';
+  ctx.beginPath();ctx.ellipse(sx,ground,Math.max(3,size*1.8),Math.max(1,size*.52),0,0,TAU);ctx.stroke();
+  ctx.restore();
+  return;
+ }
+ const rel=Math.atan2(side,forward);
+ const edgeRight=forward<=.9||rel>=0;
+ const ex=edgeRight?w-14:14,align=edgeRight?'right':'left';
+ const ey=h*.5;
+ const text=(forward<=.9?'◆':edgeRight?'▶':'◀')+' '+Math.round(distance)+'m';
+ ctx.save();
+ ctx.font='700 11px ui-monospace,monospace';ctx.textAlign=align;ctx.textBaseline='middle';
+ const tw=ctx.measureText(text).width+12;
+ const tx=edgeRight?ex-tw:ex;
+ ctx.fillStyle='rgba(8,16,16,.58)';ctx.fillRect(tx,ey-10,tw,20);
+ ctx.strokeStyle='rgba(214,245,111,.4)';ctx.lineWidth=1;ctx.strokeRect(tx+.5,ey-9.5,tw-1,19);
+ ctx.fillStyle='rgba(220,246,150,.9)';ctx.fillText(text,edgeRight?ex-6:ex+6,ey);
  ctx.restore();
 }
 
 function update(dt) {
+ /* Per-frame physics counters; render counters are refreshed in the draw
+    pass. Both are exposed read-only through DawnwatchBloodDebug. */
+ bloodDebug.motesSpawned=0;bloodDebug.motesBlocked=0;
+ bloodDebug.motesGrounded=0;bloodDebug.motesCeiling=0;
  if(waveTime>0) {waveTime-=dt;if(waveTime<=0) nextWave();}
  if(spawnQueue.length) {
   spawnClock-=dt;
@@ -2409,11 +2801,12 @@ function hitModel(z,wall,dx,dy,slope) {
 
 function paintHud() {
  const item=currentGun(),rounds=currentRounds(),inStory=!!story;
- $('waveLabel').textContent=inStory?'战役章节':'感染波次';
+ $('waveLabel').textContent=inStory?'剧情进程':'感染波次';
  if(inStory) {
+  const acts=STORY_CHAPTERS[story.chapter].acts;
   $('wave').textContent=String(story.chapter+1).padStart(2,'0');
   $('waveMax').textContent='/'+String(STORY_CHAPTERS.length).padStart(2,'0');
-  $('remaining').textContent='阶段 '+(story.act+1)+' / '+STORY_CHAPTERS[story.chapter].acts.length;
+  $('remaining').textContent='检查点 '+Math.min(story.act+1,acts.length)+'/'+acts.length+' · '+zone(player.x,player.y);
  } else {
   $('wave').textContent=String(wave).padStart(2,'0');
   $('waveMax').textContent='/'+(gameMode==='endless'?'∞':'08');
@@ -2579,3 +2972,32 @@ function loop(now) {
  else $('effects').style.opacity=0;
  requestAnimationFrame(loop);
 }
+/* 剧情路线自检：在浏览器控制台调用 DawnStoryAudit()，
+   返回每章“旧入口 → 各检查点”的 BFS 步长、总步行长度与高度。
+   只读临时切换到对应地图，结束后恢复当前地图，不写入存档。 */
+window.DawnStoryAudit=function() {
+ const previous=selectedMap,report=[];
+ for(const chapter of STORY_CHAPTERS) {
+  applyMap(chapter.map,false);
+  let from={x:worldStart.x,y:worldStart.y},total=0,ok=true;
+  const legs=[];
+  chapter.acts.forEach((act,index)=>{
+   const built=navBuildPath(from.x,from.y,act.point[0],act.point[1]);
+   if(!built||built.recovered) ok=false;
+   if(built) total+=built.length;
+   legs.push({index:index+1,label:act.label,area:act.area,point:act.point,
+    kind:act.kind||'checkpoint',hold:act.hold,encounter:act.encounter||null,
+    from:[Number(from.x.toFixed(2)),Number(from.y.toFixed(2))],
+    startHeight:Number(floorAt(from.x,from.y).toFixed(2)),
+    goalHeight:Number(floorAt(act.point[0],act.point[1]).toFixed(2)),
+    walkable:!!built&&!built.recovered,
+    goalReached:!!built&&!built.recovered&&Math.hypot(built.goal.x-act.point[0],built.goal.y-act.point[1])<.6,
+    pathLength:built?Math.round(built.length):null});
+   from={x:act.point[0],y:act.point[1]};
+  });
+  report.push({chapter:chapter.code,title:chapter.title,map:chapter.map,checkpoints:chapter.acts.length,ok,
+   walkLength:Math.round(total),legs});
+ }
+ applyMap(previous,false);
+ return report;
+};

@@ -1178,48 +1178,81 @@ const waveSpecials=[
  ['runner','shield','brute','spitter','bomber','screamer','runner','shield','spitter','brute','screamer','bomber']
 ];
 const firstContact={2:'疾跑者出没',3:'盾卫出没',4:'巨化感染者 / 自爆者出没',5:'喷吐者出没',6:'尖啸者出没'};
+/* 剧情检查点：每章一条单向、连续的步行动线。
+   - point 使用地图格坐标（与 MAPS.start / supplies 同一坐标系）。
+   - hold 为抵达后的确认停留秒数；不要求清场。
+   - encounter 为本章该段一次性出现的有限敌人，cap 为同屏上限；spawned 用尽后不再补充。
+   - kind:'boss' 只在首领被击倒后开放下一出口；出口检查点再触发章节完成。
+   坐标集中在数据层，便于督导独立 BFS 校验或替换。 */
 const STORY_CHAPTERS=[
  {
   map:'yard',code:'第一章',title:'雨夜集结',place:'货运港 · 02:40',
-  brief:'广播断了。南货栈的幸存者还在等你。沿码头穿过卸货仓与集装箱区，把三个人带出去。',
+  brief:'广播断了。沿卸货仓、维修站、北侧泵站和集装箱区向东，穿过新开的货运调度场，在东南转运院找到地铁检修口。',
   intro:[
    ['narr','02:17。货运港的广播只剩下杂音。'],
    ['lin','陈默，能听见吗？我们在南货栈撑不了多久。'],
-   ['qin','码头东边的闸门还能走。跟紧我。'],
-   ['qi','我在集装箱顶上给你们打灯，快过来！']
+   ['qin','从南侧闸门往西，先到卸货仓。跟紧我，别回头。'],
+   ['qi','地铁检修口的钥匙在东南转运院，我在地图上标好了。']
   ],
   acts:[
-   {type:'reach',label:'前往西侧维修站',point:[2.5,16.5],cap:5,
-    dialogue:[['qin','穿过卸货仓，别在开阔地停下。']]},
-   {type:'clear',label:'肃清维修站周边感染者',count:7,cap:5,
-    dialogue:[['lin','枪声把它们都引过来了，稳住。']]},
-   {type:'reach',label:'抵达东侧集装箱区',point:[33.5,22.5],cap:6,
-    dialogue:[['qi','东边那条路我熟，跟我来。']]}
+   {label:'确认卸货仓西侧卷帘门',area:'卸货仓',point:[5.5,24.5],radius:2.0,hold:1.2,
+    encounter:{count:3,cap:4},
+    dialogue:[['qin','卸货仓的西卷帘还能拉开，从这儿绕开主装卸区。']]},
+   {label:'沿维修站北侧通道推进',area:'维修站',point:[3.5,9.5],radius:1.9,hold:1.1,
+    encounter:{count:3,cap:4},
+    dialogue:[['lin','维修站后面有条窄路，枪声会小一点。']]},
+   {label:'检查北侧泵站水压记录',area:'北侧泵站',point:[17.5,4.5],radius:2.0,hold:1.3,
+    encounter:{count:4,cap:4},
+    dialogue:[['lin','水压记录还在。感染可能顺着地下管网扩散。']]},
+   {label:'穿过集装箱区东侧通道',area:'集装箱区',point:[33.5,7.5],radius:1.9,hold:1.1,
+    encounter:{count:4,cap:5},
+    dialogue:[['qi','沿集装箱的缝往东，别走中间那条大路。']]},
+   {label:'在货运调度场找到调度电台',area:'货运调度场',point:[68.5,12.5],radius:2.1,hold:1.3,
+    encounter:{count:4,cap:5},
+    dialogue:[['qin','新调度场还亮着，电台里有人在报桥头的时间。'],['radio','所有单位注意，撤离车队将在 05:40 离开北岭大桥。']]},
+   {label:'从东南转运院打开地铁检修口',area:'东南转运院',point:[70.5,71.5],radius:2.1,hold:1.5,
+    encounter:{count:3,cap:4},
+    dialogue:[['qi','配电箱在后面，钥匙给我，我来开。']]}
   ],
-  outro:'你们在集装箱区找到了地铁检修口的钥匙。老秦说，末班车还停在站台之间，那是绕过封锁线的唯一通道。'
+  outro:'你们从东南转运院的地铁检修口下去。老秦把卷帘拉回原位，雨声被铁门隔在外面。末班车还停在站台之间，那是绕过封锁线的唯一通道。'
  },
  {
   map:'subway',code:'第二章',title:'末班车',place:'地铁站 · 03:05',
-  brief:'检修通道能绕过闸机，但停摆的列车里并不安静。穿过东侧新站厅，登上二层连廊，从高处绕开月台。',
+  brief:'从二号站台西端下到南侧列车检修库，沿检修库东行，从东侧检修门回到二号站台，再经列车东端缝隙上一号站台。之后沿东侧公共站厅和检修连廊前进，最后登上二层连廊的检修竖井。',
   intro:[
-   ['qi','检修库有条路，不经过闸机。'],
+   ['qi','检修库有条路，不经过闸机。先往西走。'],
    ['qin','这地方黑得像口棺材。'],
    ['lin','别走散。它们对声音很敏感。'],
    ['narr','远处，有什么东西在车厢里敲打车门。']
   ],
   acts:[
-   {type:'reach',label:'抵达东侧站厅',point:[47.5,10.5],cap:6,
-    dialogue:[['qi','这边是新站厅，跟我来。']]},
-   {type:'clear',label:'肃清停摆列车周边',count:8,cap:5,
-    dialogue:[['lin','它们就在车厢里……数量不少。']]},
-   {type:'reach',label:'登上东侧二层连廊',point:[58.5,7.5],cap:6,
-    dialogue:[['qin','上楼，从上面能看清整个站台。']]}
+   {label:'确认二号站台西端信号箱',area:'二号站台',point:[8.5,22.5],radius:1.9,hold:1.1,
+    encounter:{count:3,cap:4},
+    dialogue:[['qi','信号箱还能用，检修库的灯就是它带的。']]},
+   {label:'横穿南侧列车检修库',area:'列车检修库',point:[26.5,36.5],radius:2.0,hold:1.2,
+    encounter:{count:4,cap:4},
+    dialogue:[['lin','检修库的灯还亮着……它们就在车厢里。']]},
+   {label:'从东侧检修门回到二号站台',area:'二号站台',point:[39.5,22.5],radius:1.9,hold:1.1,
+    encounter:{count:4,cap:5},
+    dialogue:[['qi','东侧检修门没锁，从这里回站台。']]},
+   {label:'经列车东端缝隙登上一号站台',area:'一号站台',point:[34.5,8.5],radius:1.9,hold:1.1,
+    encounter:{count:4,cap:5},
+    dialogue:[['qin','从车厢东头的缝上去，到北侧站台。']]},
+   {label:'穿过东侧公共站厅',area:'东侧公共站厅',point:[68.5,18.5],radius:2.1,hold:1.2,
+    encounter:{count:4,cap:5},
+    dialogue:[['qi','新站厅的广播还在循环，我们从东边绕。']]},
+   {label:'抵达东侧检修连廊南段',area:'东侧检修连廊',point:[64.5,52.5],radius:2.1,hold:1.2,
+    encounter:{count:5,cap:5},
+    dialogue:[['qin','连廊南段有扇检修门通回换乘通道，从那儿上二层。']]},
+   {label:'抵达东翼二层连廊检修竖井',area:'东翼二层连廊',point:[58.5,6.5],radius:2.0,hold:1.4,
+    encounter:{count:3,cap:4},
+    dialogue:[['lin','从二层能看见换乘通道。别停，竖井就在前面。']]}
   ],
-  outro:'你们钻进换乘通道。尽头传来水泵的轰鸣，那是通往地下隧道的路。林夏一路没说话，只是把样本箱抱得更紧。'
+  outro:'你们顺着二层连廊的检修竖井往下。冷白灯被水滴声取代，尽头传来水泵的轰鸣，那是通往地下隧道的路。林夏一路没说话，只是把样本箱抱得更紧。'
  },
  {
   map:'tunnel',code:'第三章',title:'地下的水',place:'地下隧道 · 03:40',
-  brief:'积水漫过脚踝，泵房还在运转。林夏说，这里的积水样本和疫情报告一模一样。',
+  brief:'积水漫过脚踝，泵房还在运转。从南侧排水室经北侧检修室和东段主隧道，进入新开的综合管廊，再从东侧管廊延伸下到东南泵房。',
   intro:[
    ['qin','水里有东西。'],
    ['lin','积水样本……和爆发那天的报告完全相同。'],
@@ -1227,18 +1260,30 @@ const STORY_CHAPTERS=[
    ['narr','泵房的应急灯每隔几秒闪一下，照亮漂浮的碎屑。']
   ],
   acts:[
-   {type:'reach',label:'前往南侧排水室',point:[4.5,27.5],cap:6,
-    dialogue:[['lin','这里的记录不能丢。']]},
-   {type:'clear',label:'清理泵房周边的感染者',count:9,cap:6,
-    dialogue:[['qin','它们顺着管道爬上来了！']]},
-   {type:'reach',label:'抵达东侧检修梯',point:[38.5,23.5],cap:7,
-    dialogue:[['qi','检修梯通向医院，快走！']]}
+   {label:'在南侧排水室取水样',area:'南侧排水室',point:[4.5,27.5],radius:1.9,hold:1.2,
+    encounter:{count:3,cap:4},
+    dialogue:[['lin','这里的记录不能丢，水样也要带走。']]},
+   {label:'查看北侧检修室管线图',area:'北侧检修室',point:[20.5,5.5],radius:2.0,hold:1.2,
+    encounter:{count:4,cap:4},
+    dialogue:[['qin','北边检修室有泵房的总图，去看一眼。']]},
+   {label:'横穿东段主隧道',area:'东段主隧道',point:[38.5,16.5],radius:1.9,hold:1.1,
+    encounter:{count:4,cap:5},
+    dialogue:[['qi','沿主隧道往东，别踩进深水，跟着我。']]},
+   {label:'进入地下综合管廊',area:'地下综合管廊',point:[68.5,20.5],radius:2.1,hold:1.3,
+    encounter:{count:5,cap:5},
+    dialogue:[['lin','管廊的采样口还封着，感染的源头应该就在下面。']]},
+   {label:'沿东侧管廊延伸南下',area:'东侧管廊延伸',point:[66.5,50.5],radius:2.1,hold:1.2,
+    encounter:{count:5,cap:5},
+    dialogue:[['qin','南边有梯子，通医院。别让它们堵住拐角。']]},
+   {label:'抵达东南泵房检修井',area:'东南泵房',point:[68.5,68.5],radius:2.1,hold:1.5,
+    encounter:{count:4,cap:4},
+    dialogue:[['qi','泵房的检修井就在前面，上去就是医院。']]}
   ],
-  outro:'你们爬出检修井时，医院的白光刺得人睁不开眼。林夏说，她的导师把研究记录留在东侧诊疗区，只要拿到它，就能证明感染源。'
+  outro:'你们从东南泵房的检修井爬上去时，医院的白光刺得人睁不开眼。林夏说，她的导师把研究记录留在东翼病房，只要拿到它，就能证明感染源。'
  },
  {
   map:'hospital',code:'第四章',title:'夜班主治',place:'医院 · 04:20',
-  brief:'走廊空了，手术室的门却还锁着。找到林夏导师留下的研究记录，然后活着离开。',
+  brief:'从西侧住院部经急诊留观区和东侧住院部，穿过新开的医院庭院，登上东翼二层连廊。找到研究记录，击倒夜班主治，再从二层消防天桥离开。',
   intro:[
    ['lin','老师答应过，会在这里等我把血样送回来。'],
    ['qi','可是医院看起来已经……空了。'],
@@ -1246,18 +1291,30 @@ const STORY_CHAPTERS=[
    ['narr','广播循环播放着一段录音：请留在病房，等待夜班主治查房。']
   ],
   acts:[
-   {type:'reach',label:'前往东翼病房',point:[47.5,20.5],cap:6,
-    dialogue:[['lin','样本柜在东翼最里面。']]},
-   {type:'clear',label:'肃清门诊走廊',count:9,cap:6,
-    dialogue:[['qin','门后面有东西。']]},
-   {type:'boss',label:'击倒夜班主治 · 二层连廊',point:[57.5,7.5],cap:3,
-    dialogue:[['lin','那不是老师了……开枪。'],['radio','所有单位注意，撤离车队将在 05:40 离开北岭大桥。']]}
+   {label:'搜查西侧住院部护士站',area:'西侧住院部',point:[6.5,5.5],radius:1.9,hold:1.1,
+    encounter:{count:3,cap:4},
+    dialogue:[['lin','老师的值班记录应该还在西侧护士站。']]},
+   {label:'检查急诊留观区记录柜',area:'急诊留观区',point:[13.5,37.5],radius:2.0,hold:1.2,
+    encounter:{count:4,cap:4},
+    dialogue:[['lin','留观区的记录柜还没被翻过，里面可能有转院名单。']]},
+   {label:'确认东侧住院部样本柜',area:'东侧住院部',point:[30.5,5.5],radius:1.9,hold:1.2,
+    encounter:{count:4,cap:5},
+    dialogue:[['qin','东翼病房有动静，样本柜应该在最里面。']]},
+   {label:'穿过医院庭院到连廊楼梯',area:'医院庭院',point:[68.5,20.5],radius:2.1,hold:1.2,
+    encounter:{count:5,cap:5},
+    dialogue:[['qi','庭院尽头是二层连廊的楼梯，从上面走。']]},
+   {kind:'boss',label:'击倒夜班主治 · 二层连廊',area:'东翼二层连廊',point:[57.5,6.5],radius:2.4,hold:0,
+    encounter:{count:0,cap:2},
+    dialogue:[['lin','那不是老师了……开枪。'],['radio','所有单位注意，撤离车队将在 05:40 离开北岭大桥。']]},
+   {label:'从二层消防天桥离开医院',area:'二层消防天桥',point:[58.5,11.5],radius:2.0,hold:1.4,
+    encounter:{count:0,cap:3},
+    dialogue:[['qin','天桥往监狱方向，走！']]}
   ],
-  outro:'林夏从主治的白大褂里抽出研究记录：感染通过供水系统扩散，源头就在地下泵房。撤离车队在北岭大桥，而最近的桥头堡是旧监狱。'
+  outro:'林夏从主治的白大褂里抽出研究记录：感染通过供水系统扩散，源头就在地下泵房。撤离车队在北岭大桥，而最近的桥头堡是旧监狱。你们从二层消防天桥下到封锁街道。'
  },
  {
   map:'prison',code:'第五章',title:'破晓之前',place:'监狱 · 05:10',
-  brief:'穿过放风场就是桥头堡。天快亮了，典狱长却不肯开门。',
+  brief:'从 A 区牢房北廊穿过工场，下到二号放风场，再穿过南侧装卸院折向东南巡道。击败典狱长后，沿东侧后勤连廊北上，从东北角后勤院的北岭大桥闸门离开。',
   intro:[
    ['qi','穿过放风场就是桥头堡，车队的信号就在前面。'],
    ['qin','天要亮了。这是我最后一次陪你们走这条路。'],
@@ -1265,12 +1322,24 @@ const STORY_CHAPTERS=[
    ['narr','探照灯扫过放风场，铁门后传来沉重的脚步声。']
   ],
   acts:[
-   {type:'reach',label:'抵达 A 区牢房北廊',point:[39.5,4.5],cap:7,
-    dialogue:[['qi','桥头堡的闸门在东北角。']]},
-   {type:'clear',label:'肃清放风场',count:11,cap:7,
-    dialogue:[['qin','都到齐了。来吧！']]},
-   {type:'boss',label:'死守南区：击倒典狱长',point:[22.5,27.5],cap:3,
-    dialogue:[['lin','别让它靠近样本箱！'],['radio','守望小组，车队在桥头等你们。']]}
+   {label:'抵达 A 区牢房北廊',area:'A 区牢房',point:[39.5,4.5],radius:1.9,hold:1.1,
+    encounter:{count:3,cap:5},
+    dialogue:[['qi','桥头堡的闸门在东北角，先从牢房北廊过去。']]},
+   {label:'穿过工场东侧通道',area:'工场',point:[39.5,15.5],radius:1.9,hold:1.1,
+    encounter:{count:4,cap:5},
+    dialogue:[['qin','穿过工场，别让它们把路堵死。']]},
+   {label:'进入二号放风场后门',area:'二号放风场',point:[20.5,37.5],radius:2.0,hold:1.2,
+    encounter:{count:5,cap:5},
+    dialogue:[['qi','二号放风场有通往南侧的后门，我走过。']]},
+   {label:'穿过南侧装卸院',area:'南侧装卸院',point:[26.5,66.5],radius:2.0,hold:1.2,
+    encounter:{count:5,cap:5},
+    dialogue:[['qi','装卸院的货梯能通到东边，别在空旷处停。']]},
+   {kind:'boss',label:'击败典狱长 · 东南巡道',area:'东南巡道',point:[70.5,50.5],radius:2.5,hold:0,
+    encounter:{count:0,cap:2},
+    dialogue:[['lin','别让它靠近样本箱！'],['radio','守望小组，车队在桥头等你们。']]},
+   {label:'从后勤院北门闸口离开监狱',area:'监狱后勤院',point:[68.5,20.5],radius:2.1,hold:1.5,
+    encounter:{count:0,cap:3},
+    dialogue:[['qin','后勤院北门就是桥头闸门，往桥上跑，别回头！']]}
   ],
   outro:'05:40。北岭大桥的晨雾被车灯切开。老秦说，他就知道码头不会骗人；林夏把样本箱交给了车队；小七站在桥栏上，朝你们挥手。'
  }
